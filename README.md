@@ -1,96 +1,85 @@
-# type-my-own
+# Type My Own
 
-Practise typing by retyping your own books. Import an EPUB or text file, pick up where you
-left off on any device, and keep every byte in your own Cloudflare account.
+A self-hosted typing practice app that turns your EPUB books, text files, Markdown, and pasted passages into typing exercises. Build speed and accuracy by retyping material you want to read, then pick up at the same paragraph on another device.
 
-## What it does
+[![CI and release](https://github.com/htlin222/type-my-own/actions/workflows/ci.yml/badge.svg?branch=develope&event=push)](https://github.com/htlin222/type-my-own/actions/workflows/ci.yml?branch=develope)
+[![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Cloudflare Workers and Pages](https://img.shields.io/badge/Cloudflare-Workers%20%2B%20Pages-F38020?logo=cloudflare&logoColor=white)](https://developers.cloudflare.com/workers/)
 
-| | |
-|---|---|
-| **Books** | EPUB, TXT and pasted text (parsed in a Web Worker in the browser), any Project Gutenberg book, any Wikipedia article. Original files are kept in R2 and can be downloaded again. |
-| **Typing** | Live speed and accuracy, three mistake modes, forgiving punctuation (straight quotes for curly, `-` for any dash, `...` for an ellipsis), IME input for Chinese, Japanese and Korean, typewriter scrolling, zen mode (`Alt+Z`), skip or go back a paragraph (`Tab` / `Shift+Tab`), start from any paragraph or chapter. |
-| **Word test** | "Complete the Words", after the TOEFL iBT reading task introduced in January 2026: a 70 to 100 word paragraph, first sentence whole, then ten words missing their second half. Workers AI rewrites the pages you are typing into the paragraph; the gaps and answer key are cut by rule. Without AI (offline, local, allowance spent) the book's own sentences are used. |
-| **Words** | Double-click a word you are not typing and choose Look up: a short definition of the sense in that sentence (Workers AI, with a free public dictionary as fallback), which you can edit and save. Saved words come back on a spaced schedule as a gap in their original sentence, and typing the word is the review. A miss returns within minutes. |
-| **Drills** | From the Progress page: real sentences from the book you are typing, picked because they are dense in your slowest and most-mistyped letter pairs. Drill typing feeds the same measurements. |
-| **Notes** | Highlight any passage, attach notes, copy them all as Markdown. |
-| **Progress** | Year heat map, speed by day, streak, XP and levels, weakest letter pairs and triples by error rate and by speed, time per book. |
-| **People** | XP leaderboard (all time or last 7 days), follow others, see who is typing right now. Everyone on the Access guest list is a member; a profile can be hidden. |
-| **Look and sound** | 28 themes plus a custom one, six typefaces, three caret styles, synthesised key and background sounds (no audio files). English and 繁體中文 interface. |
-| **Offline** | Installable PWA. Book text is cached on the device; typing done offline is queued and synced later. |
-| **Your data** | One-click JSON export of everything, and one-click deletion. |
+The [hosted app](https://type-my-own.hsiehting.com/) uses Cloudflare Access and requires an invited email address. Anyone with the repository can [run it locally](#run-locally).
 
-## Layout
+## What you can do
 
-```
-apps/web         React + Vite PWA, deployed to Cloudflare Pages
-apps/api         Hono API on a Worker: D1 (records), R2 (book text and files),
-                 a Durable Object (live presence), Workers AI (one-line summary and genre on import)
-packages/shared  Text parsing, matching rules and scoring used by both sides
-e2e              Playwright tests that type a book through in a real browser
-```
+- **Practise with your own books.** Import DRM-free EPUB, TXT, or Markdown files up to 50 MB each, paste a passage, or find reading material on Project Gutenberg and Wikipedia.
+- **Work on speed and accuracy.** Choose how mistakes affect typing, use forgiving punctuation or an input method for Chinese, Japanese, or Korean, and use the Progress page to drill your weakest letter combinations.
+- **Build vocabulary.** Look up words in context, save them for spaced repetition, and practise with fill-in-the-blank exercises generated from the pages you type.
+- **Keep your place.** Resume at the last paragraph, bookmark passages with highlights and notes, and install the app as a PWA for offline typing. Progress syncs when you reconnect.
+- **Make the reader yours.** Choose a theme, typeface, keyboard sound, and English or Traditional Chinese interface. Use `Alt+Z` for focus mode and `Tab` or `Shift+Tab` to move between paragraphs.
+- **Practise with friends.** Share selected books with your invited group, follow other members, and see who is typing. The People page profile is optional.
 
-The Pages site forwards `/api/*` to the Worker through a service binding, so one Cloudflare Access
-application (email one-time code, allowlist) protects both. The Worker verifies the Access token itself.
+## Run locally
 
-## Where an EPUB is parsed, and why
-
-An EPUB is an untrusted zip of untrusted markup. It is parsed **in a one-shot Web Worker in the
-browser**, by a DOM-free parser in `packages/shared/src/epub.ts`; the Cloudflare Worker only checks
-and stores the result.
-
-| Concern | What this buys |
-|---|---|
-| Cost | Parsing uses no server CPU, so the API fits the Workers Free plan's 10 ms CPU per request. Server-side parsing would not. |
-| Performance | The page never freezes during import; a file that takes over 60 s is abandoned. |
-| Security | The parser is a tokenizer (htmlparser2), so nothing in the book is evaluated or rendered. Only text files inside the zip are unpacked, each capped at 16 MB and 96 MB in total, checked before decompression. A hostile file can at worst kill the throwaway worker. |
-| Trust boundary | The server does not trust the browser: `checkContent` rejects anything that is not chapters of plain, control-character-free paragraphs of at most 5,000 characters, in one cheap pass. Text is stored as JSON and rendered as text; original files are served only as opaque downloads. |
-| Complexity | One parser, no DOM, so the same code can run in a Cloudflare Worker later (an import endpoint for scripts) without a rewrite. |
-
-Workers AI calls are counted per person per day (`AI_DAILY_CALLS`, default 100) and the model is
-set by `AI_MODEL`, both optional variables in `apps/api/wrangler.toml`.
-
-## Run it locally
+Use Node.js 22.12 or newer on an LTS line with npm.
 
 ```sh
-npm install
-npm run dev        # API on :8787, app on http://localhost:5173
+git clone https://github.com/htlin222/type-my-own.git
+cd type-my-own
+npm ci
+npm run dev
 ```
 
-Local mode uses an on-disk D1 and R2 under `apps/api/.wrangler` and signs you in as `you@localhost`.
-Project Gutenberg and Wikipedia imports need internet access; Workers AI is skipped locally.
+Open [localhost:5173](http://localhost:5173). The API runs on port 8787. Local development signs you in as `you@localhost` and keeps D1 and R2 state under `apps/api/.wrangler`. Gutenberg and Wikipedia use the network. The local configuration runs without a Workers AI binding.
 
 ```sh
-npm run typecheck && npm test   # unit tests
-npm run build && npm run e2e    # browser tests (PW_CHANNEL=chrome uses your installed Chrome)
+npm run typecheck
+npm test
+npm run build
+npx playwright install chromium
+npm run e2e
 ```
 
-## Deploy to your Cloudflare account
+Set `PW_CHANNEL=chrome` to run the browser tests with an installed copy of Chrome.
 
-The production site is [type-my-own.hsiehting.com](https://type-my-own.hsiehting.com/), protected by
-Cloudflare Access. To set up a separate deployment in your own account:
+## Storage and privacy
 
-1. Create the storage:
-   ```sh
-   cd apps/api
-   npx wrangler d1 create type-my-own       # copy the database_id it prints
-   npx wrangler r2 bucket create type-my-own
-   ```
-2. In Zero Trust, add a self-hosted Access application for the domain you will use, with a policy
-   that allows your email addresses (one-time PIN). Copy its **Application Audience (AUD) tag**.
-3. Replace the production settings in `apps/api/wrangler.toml` under `[env.production]`:
-   `database_id`, `ACCESS_TEAM_DOMAIN` (`<team>.cloudflareaccess.com`), `ACCESS_AUD`.
-4. Create the Pages project once with `npx wrangler pages project create type-my-own --production-branch main --force`.
-   Use the project name shown by Wrangler when configuring the Pages deployment and its custom domain.
-5. Add the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
-   Scope the account token to Pages Write, D1 Write, and Individual Workers Editor for the API Worker.
+- **Browser.** A Web Worker extracts EPUB text and filters book markup. The reader caches text and queues progress for offline use.
+- **Cloudflare D1.** Stores book metadata, progress, settings, notes, vocabulary, and typing statistics.
+- **Cloudflare R2.** Stores extracted book text. The **Keep the original file** checkbox controls whether R2 also keeps a downloadable copy of the upload. It is selected by default.
+- **Workers AI.** Uses excerpts for book summaries, vocabulary definitions, and word exercises when configured. Vocabulary lookup can also use a public dictionary. Word exercises can use sentences from the book when AI is unavailable.
 
-Pushes to `develope` run typecheck, unit tests, the build, and browser tests. A successful push opens a
-pull request into `main` if there are new commits and no promotion PR is already open. Set
-`PROMOTION_PR_TOKEN` to a fine-grained GitHub token with Pull requests write access on this repository.
-The PR runs its own checks. Merging into `main` applies D1 migrations, deploys the API Worker and Pages
-site, and publishes a GitHub release after those checks pass. Releases start at `v0.1.0` and increment the patch version.
-To deploy by hand, run
-`npm run deploy -w @tmo/api && npm run build && npm run deploy -w @tmo/web -- --branch main`.
+Books start private. The Settings page can export account data as JSON or delete the account and its books. Original files can be downloaded individually from the shelf when retained.
 
-If the Access variables are left empty in production the API refuses every request rather than
-falling back to the local sign-in, because `DEV_USER_EMAIL` is only set in the local config.
+## Repository layout
+
+| Path | Purpose |
+| --- | --- |
+| [`apps/web`](apps/web) | React and Vite PWA on Cloudflare Pages |
+| [`apps/api`](apps/api) | Hono API on Cloudflare Workers with D1, R2, Workers AI, and a Durable Object for live presence |
+| [`packages/shared`](packages/shared) | EPUB and text parsing, typing rules, scoring, and vocabulary scheduling |
+| [`e2e`](e2e) | Playwright coverage for importing, typing, offline sync, and language settings |
+
+Pages forwards `/api/*` to the Worker through a service binding. The Worker verifies the Cloudflare Access token before serving account data. The [EPUB parser](packages/shared/src/epub.ts) limits decompression, and the API validates the parsed text before storing it.
+
+## Self-host on Cloudflare
+
+1. Create a D1 database and R2 bucket. For the names used in this repo, run `npx wrangler d1 create type-my-own` and `npx wrangler r2 bucket create type-my-own`.
+2. Create a self-hosted Cloudflare Access application for your hostname and allow the email addresses you want to invite.
+3. Set the D1 database ID, `ACCESS_TEAM_DOMAIN`, and `ACCESS_AUD` in the production environment in [`apps/api/wrangler.toml`](apps/api/wrangler.toml). If you rename the Worker, update the service binding in [`apps/web/wrangler.toml`](apps/web/wrangler.toml).
+4. From `apps/web`, run `npx wrangler pages project create type-my-own --production-branch main --force`. If you choose a different project name, set it in [`apps/web/package.json`](apps/web/package.json) and [`apps/web/wrangler.toml`](apps/web/wrangler.toml).
+5. Run the initial deployment with an authenticated Wrangler session, then [attach the custom domain](https://developers.cloudflare.com/pages/configuration/custom-domains/) to the Pages project.
+
+```sh
+npm run deploy -w @tmo/api
+npm run build
+npm run deploy -w @tmo/web -- --branch main
+```
+
+### CI and releases
+
+The [GitHub Actions workflow](.github/workflows/ci.yml) runs typecheck, unit tests, the build, and browser tests. A passing push to `develope` opens a promotion PR to `main` when needed. A merge to `main` applies D1 migrations, deploys the Worker and Pages, and publishes the next patch release starting at `v0.1.0`.
+
+| Repository secret | Scope |
+| --- | --- |
+| `CLOUDFLARE_ACCOUNT_ID` | Account that owns the Cloudflare resources |
+| `CLOUDFLARE_API_TOKEN` | Pages Write, D1 Write, and Individual Workers Editor for the deployed API Worker |
+| `PROMOTION_PR_TOKEN` | Fine-grained GitHub token with Pull requests write access on this repository |
