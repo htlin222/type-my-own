@@ -42,6 +42,46 @@ jobs:
           path: apps/web/dist
           if-no-files-found: error
 
+  promotion-pr:
+    name: Open promotion PR
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develope'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check for changes and an existing PR
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/branches/develope" --jq .commit.sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "A newer push will check for a promotion PR."
+            exit 0
+          fi
+          existing=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+            -f state=open -f base=main -f "head=$GITHUB_REPOSITORY_OWNER:develope" --jq '.[0].html_url // empty')
+          if [[ -n "$existing" ]]; then
+            echo "Promotion PR already open at $existing"
+            exit 0
+          fi
+          ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$head" --jq .ahead_by)
+          if (( ahead > 0 )); then
+            echo "create=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Open a PR from develope to main
+        if: steps.compare.outputs.create == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.PROMOTION_PR_TOKEN }}
+        run: |
+          : "${GH_TOKEN:?Set the PROMOTION_PR_TOKEN repository secret}"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pulls" \
+            -f head=develope -f base=main -f title="Promote develope to main" \
+            -f body="Opened automatically after the development build passed. Merge to deploy and publish the next release." \
+            --jq .html_url
+
   deploy:
     name: Deploy production
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
