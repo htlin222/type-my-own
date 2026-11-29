@@ -4,8 +4,24 @@ import type { Theme } from './themes'
 
 export type Widget = 'wpm' | 'accuracy' | 'progress' | 'xp' | 'time'
 
+export const LOCALES = { en: 'English', 'zh-TW': '繁體中文' } as const
+export type Locale = keyof typeof LOCALES
+
+export function isLocale(value: unknown): value is Locale {
+  return typeof value === 'string' && Object.hasOwn(LOCALES, value)
+}
+
+export function preferredLocale(languages: readonly string[]): Locale {
+  for (const language of languages) {
+    const base = language.toLowerCase().split('-')[0]
+    if (base === 'zh') return 'zh-TW'
+    if (base === 'en') return 'en'
+  }
+  return 'en'
+}
+
 export interface Settings {
-  locale: 'en' | 'zh-TW'
+  locale: Locale
   theme: string
   customTheme: Theme['c']
   font: string
@@ -27,7 +43,7 @@ export interface Settings {
 }
 
 export const DEFAULTS: Settings = {
-  locale: typeof navigator !== 'undefined' && navigator.language.startsWith('zh') ? 'zh-TW' : 'en',
+  locale: preferredLocale(typeof navigator === 'undefined' ? [] : navigator.languages?.length ? navigator.languages : [navigator.language]),
   theme: typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches ? 'blueprint' : 'carbon',
   customTheme: ['#F2EFEA', '#23212B', '#9C98A6', '#6B4EE6', '#D1345B'],
   font: 'literata',

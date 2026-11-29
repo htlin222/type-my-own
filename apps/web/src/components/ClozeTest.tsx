@@ -1,7 +1,7 @@
 import { CLOZE, cjkRatio, excerptForCloze, gapCorrect, makeCloze, type BookMeta, type Cloze } from '@tmo/shared'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
-import { useT } from '../lib/i18n'
+import { useFormats, useT } from '../lib/i18n'
 
 type Test = { cloze: Cloze; source: 'ai' | 'book' }
 
@@ -12,6 +12,7 @@ type Test = { cloze: Cloze; source: 'ai' | 'book' }
  */
 export function ClozeTest({ book, paragraphs, onClose }: { book: BookMeta; paragraphs: string[]; onClose: () => void }) {
   const t = useT()
+  const formats = useFormats()
   const [round, setRound] = useState(0)
   const [test, setTest] = useState<Test | null | 'none'>(null)
   const [answers, setAnswers] = useState<string[]>([])
@@ -98,7 +99,7 @@ export function ClozeTest({ book, paragraphs, onClose }: { book: BookMeta; parag
                     readOnly={checked}
                     maxLength={part.hidden.length}
                     style={{ width: `${part.hidden.length + 0.6}ch` }}
-                    aria-label={`${t('Missing letters of word')} ${i + 1}: ${part.shown}…`}
+                    aria-label={t('Missing letters of word {number}: {word}…', { number: formats.number(i + 1), word: part.shown })}
                     autoCapitalize="off"
                     autoCorrect="off"
                     autoComplete="off"

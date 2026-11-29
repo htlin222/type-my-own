@@ -1,20 +1,12 @@
 import { gapSentence, sameWord, type SavedWord } from '@tmo/shared'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../lib/api'
-import { useT } from '../lib/i18n'
-
-function when(dueAt: number, t: (s: string) => string): string {
-  const diff = dueAt - Date.now()
-  if (diff <= 0) return t('Due now')
-  const days = Math.round(diff / 86400000)
-  if (days >= 1) return `${t('In')} ${days} ${t(days === 1 ? 'day' : 'days')}`
-  const hours = Math.round(diff / 3600000)
-  return hours >= 1 ? `${t('In')} ${hours} h` : `${t('In')} ${Math.max(1, Math.round(diff / 60000))} min`
-}
+import { useFormats, useT } from '../lib/i18n'
 
 /** One due word: its meaning and its sentence from the book with the word cut out. Typing it is the review. */
 function Review({ card, left, onDone }: { card: SavedWord; left: number; onDone: (correct: boolean) => void }) {
   const t = useT()
+  const formats = useFormats()
   const [typed, setTyped] = useState('')
   const [missed, setMissed] = useState(false)
   const [right, setRight] = useState(false)
@@ -45,7 +37,7 @@ function Review({ card, left, onDone }: { card: SavedWord; left: number; onDone:
   return (
     <form className="review" onSubmit={submit}>
       <p className="quiet">
-        {left} {t('to review')}
+        {t('{count} to review', { count: formats.number(left) })}
       </p>
       <p className="review-meaning">{card.meaning || t('No meaning saved. Recall the word from its sentence.')}</p>
       <p className="review-sentence" lang="en">
@@ -83,6 +75,7 @@ function Review({ card, left, onDone }: { card: SavedWord; left: number; onDone:
 
 export function Words() {
   const t = useT()
+  const formats = useFormats()
   const [words, setWords] = useState<SavedWord[] | null>(null)
   const [error, setError] = useState('')
   const [, tick] = useState(0)
@@ -91,7 +84,8 @@ export function Words() {
     api<SavedWord[]>('/words').then(setWords).catch((e) => setError(e.message))
   }, [])
 
-  const due = (words ?? []).filter((w) => w.dueAt <= Date.now()).sort((a, b) => a.dueAt - b.dueAt)
+  const now = Date.now()
+  const due = (words ?? []).filter((w) => w.dueAt <= now).sort((a, b) => a.dueAt - b.dueAt)
   const current = due[0]
 
   const done = (correct: boolean) => {
@@ -109,14 +103,14 @@ export function Words() {
   return (
     <>
       <h1>{t('Words')}</h1>
-      {error && <p className="notice">{error}</p>}
+      {error && <p className="notice">{t(error)}</p>}
       {words && !words.length && <p>{t('No saved words yet. In a book, double-click a word you are not typing and choose Look up.')}</p>}
       {current && <Review card={current} left={due.length} onDone={done} />}
       {words && words.length > 0 && !current && <p className="review-clear">{t('Nothing is due. Saved words come back here when it is time to recall them.')}</p>}
       {words && words.length > 0 && (
         <section>
           <h2>
-            {t('Your list')} <small>{words.length}</small>
+            {t('Your list')} <small>{formats.number(words.length)}</small>
           </h2>
           <table className="wide words">
             <tbody>
@@ -126,9 +120,9 @@ export function Words() {
                   <tr key={w.id}>
                     <th>{w.word}</th>
                     <td>{w.meaning}</td>
-                    <td className="quiet">{when(w.dueAt, t)}</td>
+                    <td className="quiet">{w.dueAt <= now ? t('Due now') : formats.until(w.dueAt - now)}</td>
                     <td>
-                      <button className="btn small danger" onClick={() => remove(w)} aria-label={`${t('Remove')} ${w.word}`}>
+                      <button className="btn small danger" onClick={() => remove(w)} aria-label={t('Remove {word}', { word: w.word })}>
                         {t('Remove')}
                       </button>
                     </td>

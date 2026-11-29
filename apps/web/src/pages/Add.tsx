@@ -3,8 +3,9 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'wouter'
 import { api } from '../lib/api'
 import { importFile, importPaste, type Imported } from '../lib/epub'
-import { useT } from '../lib/i18n'
+import { useFormats, useT } from '../lib/i18n'
 import { cacheContent } from '../lib/offline'
+import { useSettings } from '../lib/settings'
 import { BookRow } from './Shelf'
 
 const TABS = ['File', 'Pasted text', 'Project Gutenberg', 'Wikipedia', 'Shared shelf'] as const
@@ -29,7 +30,7 @@ function Jobs({ jobs }: { jobs: Job[] }) {
         <li key={j.id} className={j.state}>
           <span>{j.book?.title ?? j.name}</span>
           {j.state === 'working' && <span className="quiet">{t('Importing')}</span>}
-          {j.state === 'failed' && <span className="err">{j.message}</span>}
+          {j.state === 'failed' && <span className="err">{j.message && t(j.message)}</span>}
           {j.book && (
             <Link href={`/read/${j.book.id}`} className="btn primary small">
               {t('Start typing')}
@@ -160,7 +161,7 @@ function Gutenberg({ run }: { run: Run }) {
         <button className="btn">{t('Search')}</button>
       </form>
       <p className="quiet">{t('More than 70,000 public-domain books. Leave the box empty to see the most downloaded.')}</p>
-      {s.error && <p className="notice">{s.error}</p>}
+      {s.error && <p className="notice">{t(s.error)}</p>}
       {s.busy && <p className="quiet">{t('Searching')}</p>}
       {s.results && !s.results.length && <p>{t('No books match that search.')}</p>}
       <ul className="hits">
@@ -182,7 +183,9 @@ function Gutenberg({ run }: { run: Run }) {
 
 function Wikipedia({ run }: { run: Run }) {
   const t = useT()
-  const [lang, setLang] = useState(navigator.language.startsWith('zh') ? 'zh' : 'en')
+  const formats = useFormats()
+  const locale = useSettings((s) => s.locale)
+  const [lang, setLang] = useState(locale === 'zh-TW' ? 'zh' : 'en')
   type Hit = { title: string; snippet: string; words: number }
   const s = useSearch<Hit>((q) => `/catalog/wikipedia?lang=${lang}&q=${encodeURIComponent(q)}`, [lang])
   return (
@@ -190,14 +193,14 @@ function Wikipedia({ run }: { run: Run }) {
       <form className="search" onSubmit={s.search}>
         <select value={lang} onChange={(e) => setLang(e.target.value)} aria-label={t('Language')}>
           {['en', 'zh', 'ja', 'ko', 'de', 'fr', 'es', 'it', 'pt', 'nl'].map((l) => (
-            <option key={l}>{l}</option>
+            <option key={l} value={l}>{formats.language.of(l)}</option>
           ))}
         </select>
         <input type="search" value={s.q} onChange={(e) => s.setQ(e.target.value)} placeholder={t('Any topic')} aria-label={t('Search Wikipedia')} required />
         <button className="btn">{t('Search')}</button>
       </form>
       <p className="quiet">{t('Articles make good short sessions.')}</p>
-      {s.error && <p className="notice">{s.error}</p>}
+      {s.error && <p className="notice">{t(s.error)}</p>}
       {s.busy && <p className="quiet">{t('Searching')}</p>}
       {s.results && !s.results.length && <p>{t('No articles match that search.')}</p>}
       <ul className="hits">
@@ -206,7 +209,7 @@ function Wikipedia({ run }: { run: Run }) {
             <div>
               <strong>{h.title}</strong>
               <span className="quiet">
-                {h.words.toLocaleString()} {t('words')}. {h.snippet}
+                {formats.number(h.words)} {t('words')}. <span lang={lang}>{h.snippet}</span>
               </span>
             </div>
             <button className="btn small" onClick={() => run(h.title, () => api<BookMeta>('/import/wikipedia', { method: 'POST', json: { title: h.title, lang } }))}>
@@ -239,7 +242,7 @@ function SharedShelf() {
           {t('Newest')}
         </button>
       </div>
-      {error && <p className="notice">{error}</p>}
+      {error && <p className="notice">{t(error)}</p>}
       {sorted && !sorted.length && <p>{t('Nobody has shared a book yet. Share one of yours from its options on the shelf.')}</p>}
       <ul className="books">{sorted?.map((b) => <BookRow key={b.id} book={b} />)}</ul>
     </section>

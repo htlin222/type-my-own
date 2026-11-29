@@ -66,6 +66,9 @@ npm run build && npm run e2e    # browser tests (PW_CHANNEL=chrome uses your ins
 
 ## Deploy to your Cloudflare account
 
+The production site is [type-my-own.hsiehting.com](https://type-my-own.hsiehting.com/), protected by
+Cloudflare Access. To set up a separate deployment in your own account:
+
 1. Create the storage:
    ```sh
    cd apps/api
@@ -74,14 +77,18 @@ npm run build && npm run e2e    # browser tests (PW_CHANNEL=chrome uses your ins
    ```
 2. In Zero Trust, add a self-hosted Access application for the domain you will use, with a policy
    that allows your email addresses (one-time PIN). Copy its **Application Audience (AUD) tag**.
-3. Fill in the three placeholders in `apps/api/wrangler.toml` under `[env.production]`:
+3. Replace the production settings in `apps/api/wrangler.toml` under `[env.production]`:
    `database_id`, `ACCESS_TEAM_DOMAIN` (`<team>.cloudflareaccess.com`), `ACCESS_AUD`.
-4. Create the Pages project once: `npx wrangler pages project create type-my-own --production-branch main`.
-5. Add the repository secrets `CLOUDFLARE_API_TOKEN` (Workers, Pages, D1, R2 edit) and `CLOUDFLARE_ACCOUNT_ID`.
+4. Create the Pages project once with `npx wrangler pages project create type-my-own --production-branch main --force`.
+   Use the project name shown by Wrangler when configuring the Pages deployment and its custom domain.
+5. Add the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+   Scope the account token to Pages Write, D1 Write, and Individual Workers Editor for the API Worker.
 
-Every push runs typecheck, unit tests, a build and the browser tests. A push to `main` then applies
-D1 migrations, deploys the Worker and deploys the Pages site. To deploy by hand:
-`npm run deploy -w @tmo/api && npm run build && npm run deploy -w @tmo/web`.
+Open a pull request from `develope` into `main` to run typecheck, unit tests, the build, and browser
+tests. Merging into `main` reruns those checks, applies D1 migrations, deploys the API Worker and Pages
+site, and publishes a GitHub release. Releases start at `v0.1.0` and increment the patch version.
+To deploy by hand, run
+`npm run deploy -w @tmo/api && npm run build && npm run deploy -w @tmo/web -- --branch main`.
 
 If the Access variables are left empty in production the API refuses every request rather than
 falling back to the local sign-in, because `DEV_USER_EMAIL` is only set in the local config.

@@ -25,18 +25,20 @@ class_name = "Presence"
 tag = "v1"
 new_sqlite_classes = ["Presence"]
 
-# Production = `wrangler deploy --env production`. Fill in the three placeholders (see README).
+# Production is reached through the Pages service binding.
 [env.production]
 name = "type-my-own-api"
+workers_dev = false
+preview_urls = false
 
 [env.production.vars]
-ACCESS_TEAM_DOMAIN = "YOUR-TEAM.cloudflareaccess.com"
-ACCESS_AUD = "YOUR-ACCESS-APPLICATION-AUD-TAG"
+ACCESS_TEAM_DOMAIN = "htlin.cloudflareaccess.com"
+ACCESS_AUD = "e72e4e70d617bc182250cf3fb1495ba84f8ba10317d5f3108b96877d5b7bf9b7"
 
 [[env.production.d1_databases]]
 binding = "DB"
 database_name = "type-my-own"
-database_id = "YOUR-D1-DATABASE-ID"
+database_id = "60bef8a4-b50c-4cbf-9d6a-0f9a5875482e"
 migrations_dir = "migrations"
 
 [[env.production.r2_buckets]]

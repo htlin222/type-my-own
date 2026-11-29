@@ -37,7 +37,7 @@ export function WordCard({ word, sentence, bookId, x, y, onClose }: { word: stri
     <form
       className="word-card"
       role="dialog"
-      aria-label={`${t('Look up')}: ${word}`}
+      aria-label={t('Look up: {word}', { word })}
       style={{ left: Math.min(Math.max(x - 170, 12), window.innerWidth - 352), ...(below ? { top: y + 34 } : { bottom: window.innerHeight - y + 10 }) }}
       onSubmit={save}
       onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), onClose())}
@@ -57,7 +57,7 @@ export function WordCard({ word, sentence, bookId, x, y, onClose }: { word: stri
           }}
         />
       </label>
-      {error && <p className="notice">{error}</p>}
+      {error && <p className="notice">{t(error)}</p>}
       <div className="row">
         <button className="btn primary small" disabled={state === 'saved'}>
           {state === 'saved' ? t('Saved for review') : t('Save word')}

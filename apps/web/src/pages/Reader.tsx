@@ -23,7 +23,7 @@ import { NotesPanel } from '../components/NotesPanel'
 import { WordCard } from '../components/WordCard'
 import { Appearance, SoundSettings, TypingSettings } from '../components/SettingsSections'
 import { api } from '../lib/api'
-import { useT } from '../lib/i18n'
+import { useFormats, useT } from '../lib/i18n'
 import { announce } from '../lib/live'
 import { useMe } from '../lib/me'
 import { flushSoon, loadContent, localProgress, queueProgress, queueSession, recallShelf } from '../lib/offline'
@@ -79,6 +79,7 @@ function Marked({ text, marks, onPick }: { text: string; marks: Highlight[]; onP
 
 export function Reader({ id }: { id: string }) {
   const t = useT()
+  const formats = useFormats()
   const s = useSettings()
   const me = useMe((m) => m.me)
   const [book, setBook] = useState<BookMeta | null>(() => recallShelf().find((b) => b.id === id) ?? null)
@@ -408,7 +409,7 @@ export function Reader({ id }: { id: string }) {
     return (
       <main className="gate">
         <h1>{t('This book could not be opened')}</h1>
-        <p>{error}</p>
+        <p>{t(error)}</p>
         <Link href="/" className="btn primary">
           {t('Back to your shelf')}
         </Link>
@@ -424,10 +425,10 @@ export function Reader({ id }: { id: string }) {
   const pct = Math.min(100, (done / total) * 100)
   const xp = (baseXp.current ?? 0) + xpFor(visit.chars, acc)
   const widgets: Record<Widget, [string, string]> = {
-    wpm: s.unit === 'cpm' ? [String(Math.round(speed * 5)), 'cpm'] : [String(Math.round(speed)), 'wpm'],
-    accuracy: [`${(acc * 100).toFixed(acc === 1 ? 0 : 1)}%`, t('accuracy')],
-    progress: [`${pct.toFixed(1)}%`, t('of the book')],
-    xp: [xp.toLocaleString(), `XP, ${t('level')} ${levelFor(xp).level}`],
+    wpm: [formats.number(Math.round(speed * (s.unit === 'cpm' ? 5 : 1))), s.unit],
+    accuracy: [formats.percent(acc), t('accuracy')],
+    progress: [formats.percent(pct / 100), t('of the book')],
+    xp: [formats.number(xp), `XP, ${t('level {number}', { number: formats.number(levelFor(xp).level) })}`],
     time: [fmtTime(visit.ms), t('typing time')],
   }
   const statsEl = (
@@ -483,7 +484,7 @@ export function Reader({ id }: { id: string }) {
         <main className="gate">
           <h1>{t(isDrill ? 'Drill done' : 'You typed the whole book')}</h1>
           <p>
-            {book.title}, {total.toLocaleString()} {t('characters')}.
+            {book.title}, {formats.number(total)} {t('characters')}.
           </p>
           <div className="row">
             <Link href={isDrill ? '/stats' : '/'} className="btn primary">
@@ -509,7 +510,7 @@ export function Reader({ id }: { id: string }) {
             if (i !== pos.paragraph) {
               return (
                 <p key={i} className={i < pos.paragraph ? 'done' : 'todo'}>
-                  <button className="gutter" onClick={() => goTo({ chapter: pos.chapter, paragraph: i })} title={t('Type from here')} aria-label={`${t('Type from paragraph')} ${i + 1}`}>
+                  <button className="gutter" onClick={() => goTo({ chapter: pos.chapter, paragraph: i })} title={t('Type from here')} aria-label={t('Type from paragraph {number}', { number: formats.number(i + 1) })}>
                     {i + 1}
                   </button>
                   <span data-p={i}>
@@ -621,7 +622,7 @@ export function Reader({ id }: { id: string }) {
                     }}
                   >
                     <span>{ch.title}</span>
-                    <small>{Math.round(ch.paragraphs.reduce((n, p) => n + p.length, 0) / 100) / 10}k</small>
+                    <small>{formats.compact(ch.paragraphs.reduce((n, p) => n + p.length, 0))}</small>
                   </button>
                 </li>
               ))}

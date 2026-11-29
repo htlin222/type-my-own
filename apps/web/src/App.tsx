@@ -3,7 +3,7 @@ import { Link, Route, Switch, useLocation } from 'wouter'
 import { useT } from './lib/i18n'
 import { useMe } from './lib/me'
 import { flushOutbox } from './lib/offline'
-import { pickSettings, useSettings } from './lib/settings'
+import { isLocale, pickSettings, useSettings } from './lib/settings'
 import { applyTheme, resolveTheme } from './lib/themes'
 import { Add } from './pages/Add'
 import { People } from './pages/People'
@@ -35,14 +35,20 @@ export function App() {
 
   useEffect(() => {
     applyTheme(resolveTheme(s.theme, s.customTheme))
+  }, [s.theme, s.customTheme])
+
+  useEffect(() => {
     document.documentElement.lang = s.locale
-  }, [s.theme, s.customTheme, s.locale])
+  }, [s.locale])
 
   // Settings follow you between devices: whichever copy was changed last wins.
   useEffect(() => {
     if (!me) return
     const remote = Number(me.settings.touched ?? 0)
-    if (remote > s.touched) useSettings.setState(me.settings)
+    if (remote > s.touched) useSettings.setState({
+      ...me.settings,
+      locale: isLocale(me.settings.locale) ? me.settings.locale : s.locale,
+    })
     else if (s.touched > remote) {
       const timer = setTimeout(() => patch({ settings: { ...pickSettings(s), touched: s.touched } }).catch(() => {}), 1200)
       return () => clearTimeout(timer)

@@ -3,14 +3,14 @@ import { Appearance, SoundSettings, TypingSettings } from '../components/Setting
 import { api } from '../lib/api'
 import { useT } from '../lib/i18n'
 import { useMe } from '../lib/me'
-import { useSettings } from '../lib/settings'
+import { isLocale, LOCALES, useSettings } from '../lib/settings'
 
 export function SettingsPage() {
   const t = useT()
   const s = useSettings()
   const { me, patch } = useMe()
   const [name, setName] = useState(me?.name ?? '')
-  const [saved, setSaved] = useState('')
+  const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
 
   const wipe = async () => {
@@ -28,7 +28,7 @@ export function SettingsPage() {
   return (
     <div className="settings">
       <h1>{t('Settings')}</h1>
-      {error && <p className="notice">{error}</p>}
+      {error && <p className="notice">{t(error)}</p>}
       <Appearance />
       <TypingSettings />
       <SoundSettings />
@@ -37,9 +37,11 @@ export function SettingsPage() {
         <h2>{t('Language')}</h2>
         <label>
           {t('Interface language')}
-          <select value={s.locale} onChange={(e) => s.set({ locale: e.target.value as 'en' | 'zh-TW' })}>
-            <option value="en">English</option>
-            <option value="zh-TW">繁體中文</option>
+          <select value={s.locale} onChange={(e) => {
+            const locale = e.target.value
+            if (isLocale(locale)) s.set({ locale })
+          }}>
+            {Object.entries(LOCALES).map(([locale, name]) => <option key={locale} value={locale} lang={locale}>{name}</option>)}
           </select>
         </label>
       </section>
@@ -50,7 +52,7 @@ export function SettingsPage() {
           className="search"
           onSubmit={(e) => {
             e.preventDefault()
-            patch({ name }).then(() => setSaved(t('Name saved'))).catch((err) => setError(err.message))
+            patch({ name }).then(() => setSaved(true)).catch((err) => setError(err.message))
           }}
         >
           <label className="grow">
@@ -59,7 +61,7 @@ export function SettingsPage() {
           </label>
           <button className="btn">{t('Save name')}</button>
         </form>
-        {saved && <p className="quiet" role="status">{saved}</p>}
+        {saved && <p className="quiet" role="status">{t('Name saved')}</p>}
         <label className="check">
           <input type="checkbox" checked={me?.isPublic ?? true} onChange={(e) => patch({ isPublic: e.target.checked }).catch((err) => setError(err.message))} />
           <span>
