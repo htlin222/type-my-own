@@ -257,19 +257,26 @@ app.get('/api/books', async (c) => {
 })
 
 app.post('/api/books', async (c) => {
-  const form = await c.req.formData()
-  let meta: any, content: any
+  const incomplete = new HttpError(400, 'The upload was incomplete. Try importing the file again.')
+  let form: FormData
+  let meta: Record<string, unknown>
+  let content: BookContent
   try {
-    const rawContent = String(form.get('content'))
+    form = await c.req.formData()
+    const rawMeta = form.get('meta')
+    const rawContent = form.get('content')
+    if (typeof rawMeta !== 'string' || typeof rawContent !== 'string') throw incomplete
     if (rawContent.length > MAX_CONTENT_BYTES) throw new HttpError(413, 'That book is larger than 25 MB of text.')
-    meta = JSON.parse(String(form.get('meta')))
+    const parsed: unknown = JSON.parse(rawMeta)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw incomplete
+    meta = parsed as Record<string, unknown>
     content = JSON.parse(rawContent)
   } catch (err) {
     if (err instanceof HttpError) throw err
-    throw new HttpError(400, 'The upload was incomplete. Try importing the file again.')
+    throw incomplete
   }
-  const source: BookSource = ['epub', 'txt', 'paste'].includes(meta.source) ? meta.source : 'txt'
-  const original = form.get('original') as unknown
+  const source = meta.source === 'epub' || meta.source === 'paste' ? meta.source : 'txt'
+  const original: unknown = form.get('original')
   const book = await saveBook(
     c,
     { title: String(meta.title ?? ''), author: String(meta.author ?? ''), language: String(meta.language ?? ''), source },

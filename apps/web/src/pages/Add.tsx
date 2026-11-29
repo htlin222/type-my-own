@@ -50,13 +50,17 @@ export function Add() {
   const [over, setOver] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
-  const run = (name: string, work: () => Promise<BookMeta>) => {
+  const run: Run = async (name, work) => {
     const id = crypto.randomUUID()
     setJobs((j) => [{ id, name, state: 'working' }, ...j])
     const settle = (patch: Partial<Job>) => setJobs((all) => all.map((x) => (x.id === id ? { ...x, ...patch } : x)))
-    work()
-      .then((book) => settle({ state: 'done', book }))
-      .catch((e: Error) => settle({ state: 'failed', message: e.message }))
+    try {
+      settle({ state: 'done', book: await work() })
+      return true
+    } catch (e) {
+      settle({ state: 'failed', message: (e as Error).message })
+      return false
+    }
   }
   const addFiles = (files: FileList | null) => {
     for (const f of Array.from(files ?? [])) run(f.name, async () => upload(await importFile(f), keep ? f : undefined))
@@ -103,20 +107,26 @@ export function Add() {
   )
 }
 
-type Run = (name: string, work: () => Promise<BookMeta>) => void
+type Run = (name: string, work: () => Promise<BookMeta>) => Promise<boolean>
 
 function Paste({ run }: { run: Run }) {
   const t = useT()
   const [title, setTitle] = useState('')
   const [text, setText] = useState('')
+  const [submitting, setSubmitting] = useState(false)
   return (
     <form
       className="stack"
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault()
-        run(title || t('Pasted text'), async () => upload(importPaste(text, title)))
-        setText('')
-        setTitle('')
+        if (submitting) return
+        setSubmitting(true)
+        const added = await run(title || t('Pasted text'), async () => upload(importPaste(text, title)))
+        setSubmitting(false)
+        if (added) {
+          setText((current) => current === text ? '' : current)
+          setTitle((current) => current === title ? '' : current)
+        }
       }}
     >
       <label>
@@ -127,7 +137,7 @@ function Paste({ run }: { run: Run }) {
         {t('Text')}
         <textarea rows={10} value={text} onChange={(e) => setText(e.target.value)} required />
       </label>
-      <button className="btn primary">{t('Add to shelf')}</button>
+      <button className="btn primary" disabled={submitting}>{t('Add to shelf')}</button>
     </form>
   )
 }

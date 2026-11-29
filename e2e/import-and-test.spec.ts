@@ -21,14 +21,19 @@ const PASSAGE =
 
 test('an EPUB is parsed in a Web Worker, uploaded, and opens ready to type', async ({ page }) => {
   const title = `Shoreline ${Date.now()}`
+  const original = epub(title)
   await page.goto('/add')
-  await page.locator('input[type=file]').setInputFiles({ name: 'shoreline.epub', mimeType: 'application/epub+zip', buffer: epub(title) })
+  await page.locator('input[type=file]').setInputFiles({ name: 'shoreline.epub', mimeType: 'application/epub+zip', buffer: original })
   await page.getByRole('link', { name: /Start typing|開始打字/ }).click()
   await expect(page.locator('.where-book')).toHaveText(title)
   await expect(page.locator('.where-chapter')).toHaveText('Low Tide')
   await expect(page.getByTestId('active')).toContainText('Gulls & salt.')
   await expect(page.locator('.page')).not.toContainText('pwned')
   expect(await page.title()).not.toBe('pwned')
+  const id = page.url().split('/').pop()!
+  const retained = await page.request.get(`/api/books/${id}/original`)
+  expect(retained.status()).toBe(200)
+  expect(await retained.body()).toEqual(original)
 })
 
 test('a file that is not a book is refused with a reason', async ({ page }) => {
@@ -44,6 +49,36 @@ test('the server refuses text that did not come through the parser', async ({ re
   expect((await post(['x'.repeat(5001)])).status()).toBe(400)
   expect((await post([{ html: '<b>' }])).status()).toBe(400)
   expect((await post([])).status()).toBe(400)
+})
+
+test('an incomplete upload is rejected before a book is created', async ({ request }) => {
+  const content = JSON.stringify({ chapters: [{ title: 'Test', paragraphs: ['Synthetic text.'] }] })
+  const before = await (await request.get('/api/books')).json()
+  const incompleteForms: Record<string, string>[] = [{ content }, { content, meta: 'null' }, { meta: '{"title":"Incomplete"}' }]
+  for (const multipart of incompleteForms) {
+    const response = await request.post('/api/books', { multipart })
+    expect(response.status()).toBe(400)
+    expect((await response.json()).error).toMatch(/upload was incomplete/i)
+  }
+  expect(await (await request.get('/api/books')).json()).toEqual(before)
+})
+
+test('pasted text remains available to retry after a failed upload', async ({ page }) => {
+  const title = `Retry paste ${Date.now()}`
+  const text = 'Storage test. 測試文字。'
+  await page.route('**/api/books', (route) => route.fulfill({ status: 503, json: { error: 'Temporary upload failure.' } }), { times: 1 })
+  await page.goto('/add')
+  await page.getByRole('tab', { name: /Pasted text|貼上文字/ }).click()
+  await page.getByLabel(/^Title|標題/).fill(title)
+  await page.getByLabel(/^Text|內文/).fill(text)
+  const add = page.getByRole('button', { name: /Add to shelf|加入書架/ })
+  await add.click()
+  await expect(page.locator('.jobs .err')).toHaveText('Temporary upload failure.')
+  await expect(page.getByLabel(/^Title|標題/)).toHaveValue(title)
+  await expect(page.getByLabel(/^Text|內文/)).toHaveValue(text)
+  await add.click()
+  await expect(page.getByRole('link', { name: /Start typing|開始打字/ })).toBeVisible()
+  await expect(page.getByLabel(/^Text|內文/)).toHaveValue('')
 })
 
 test('a word test is cut from the pages being typed and marked', async ({ page }) => {
