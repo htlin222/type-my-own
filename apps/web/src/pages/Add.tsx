@@ -2,14 +2,15 @@ import type { BookMeta } from '@tmo/shared'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'wouter'
 import { api } from '../lib/api'
-import { importFile, importPaste, type Imported } from '../lib/epub'
+import { importFile, importPaste, MAX_FILE_BYTES, MAX_PASTE_CHARS, type Imported } from '../lib/epub'
 import { useFormats, useT } from '../lib/i18n'
 import { cacheContent } from '../lib/offline'
 import { useSettings } from '../lib/settings'
 import { BookRow } from './Shelf'
 
 const TABS = ['File', 'Pasted text', 'Project Gutenberg', 'Wikipedia', 'Shared shelf'] as const
-type Job = { id: string; name: string; state: 'working' | 'done' | 'failed'; message?: string; book?: BookMeta }
+const IMPORT_STATUS = { queued: 'Queued', reading: 'Reading file', saving: 'Saving to shelf', failed: 'Import failed' } as const
+type Job = { id: string; name: string; state: keyof typeof IMPORT_STATUS | 'done'; message?: string; book?: BookMeta }
 
 async function upload(imp: Imported, original?: File): Promise<BookMeta> {
   const form = new FormData()
@@ -25,101 +26,172 @@ function Jobs({ jobs }: { jobs: Job[] }) {
   const t = useT()
   if (!jobs.length) return null
   return (
-    <ul className="jobs" aria-live="polite">
-      {jobs.map((j) => (
-        <li key={j.id} className={j.state}>
-          <span>{j.book?.title ?? j.name}</span>
-          {j.state === 'working' && <span className="quiet">{t('Importing')}</span>}
-          {j.state === 'failed' && <span className="err">{j.message && t(j.message)}</span>}
-          {j.book && (
-            <Link href={`/read/${j.book.id}`} className="btn primary small">
-              {t('Start typing')}
-            </Link>
-          )}
-        </li>
-      ))}
-    </ul>
+    <section className="imports" aria-labelledby="import-results">
+      <h2 id="import-results">{t('Imports')}</h2>
+      <ul className="jobs" aria-live="polite">
+        {jobs.map((j) => (
+          <li key={j.id} className={j.state}>
+            <div className="job-detail">
+              <strong>{j.book?.title ?? j.name}</strong>
+              {j.message && <span className="err">{t(j.message)}</span>}
+              {j.book && <small>{t(j.book.hasOriginal ? 'Text and original file saved' : 'Text saved')}</small>}
+            </div>
+            <div className="job-action">
+              {j.book ? (
+                <Link href={`/read/${j.book.id}`} className="btn small">
+                  {t('Start typing')}
+                </Link>
+              ) : j.state !== 'done' && (
+                <span className="quiet">{t(IMPORT_STATUS[j.state])}</span>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 
 export function Add() {
   const t = useT()
+  const formats = useFormats()
   const [tab, setTab] = useState<(typeof TABS)[number]>('File')
   const [jobs, setJobs] = useState<Job[]>([])
   const [keep, setKeep] = useState(true)
   const [over, setOver] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+  const fileQueue = useRef(Promise.resolve())
 
-  const run: Run = async (name, work) => {
+  const run: Run = async (name, work, queued = false) => {
     const id = crypto.randomUUID()
-    setJobs((j) => [{ id, name, state: 'working' }, ...j])
+    setJobs((j) => [{ id, name, state: queued ? 'queued' : 'saving' }, ...j])
     const settle = (patch: Partial<Job>) => setJobs((all) => all.map((x) => (x.id === id ? { ...x, ...patch } : x)))
-    try {
-      settle({ state: 'done', book: await work() })
-      return true
-    } catch (e) {
-      settle({ state: 'failed', message: (e as Error).message })
-      return false
+    const execute = async () => {
+      if (queued) settle({ state: 'reading' })
+      try {
+        settle({ state: 'done', book: await work(() => settle({ state: 'saving' })) })
+        return true
+      } catch (e) {
+        settle({ state: 'failed', message: (e as Error).message })
+        return false
+      }
     }
+    if (!queued) return execute()
+    const next = fileQueue.current.then(execute)
+    fileQueue.current = next.then(() => undefined)
+    return next
   }
   const addFiles = (files: FileList | null) => {
-    for (const f of Array.from(files ?? [])) run(f.name, async () => upload(await importFile(f), keep ? f : undefined))
+    for (const file of Array.from(files ?? [])) {
+      void run(file.name, async (saving) => {
+        const imported = await importFile(file)
+        saving()
+        return upload(imported, keep ? file : undefined)
+      }, true)
+    }
+  }
+
+  const panels = {
+    File: (
+      <section className="import-file">
+        <div
+          className={`drop${over ? ' over' : ''}`}
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes('Files')) return
+            e.preventDefault()
+            setOver(true)
+          }}
+          onDragLeave={(e) => {
+            if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) setOver(false)
+          }}
+          onDrop={(e) => {
+            e.preventDefault()
+            setOver(false)
+            addFiles(e.dataTransfer.files)
+          }}
+        >
+          <div>
+            <p className="drop-title">{t('Drop your files here')}</p>
+            <p className="quiet" id="import-file-limits">
+              {t('DRM-free EPUB, TXT, or Markdown. Up to {size} MB per file.', { size: formats.number(MAX_FILE_BYTES / 1024 ** 2) })}
+            </p>
+          </div>
+          <button className="btn primary" aria-describedby="import-file-limits" onClick={() => fileRef.current?.click()}>
+            {t('Choose files')}
+          </button>
+          <input ref={fileRef} type="file" accept=".epub,.txt,.md,application/epub+zip,text/plain" multiple hidden onChange={(e) => (addFiles(e.target.files), (e.target.value = ''))} />
+        </div>
+        <label className="check import-original">
+          <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} aria-labelledby="import-original-label" aria-describedby="import-storage" />
+          <span>
+            <span id="import-original-label">{t('Keep the original file')}</span>
+            <small id="import-storage">{t('The extracted text is saved to your shelf. Keep the original to download it later.')}</small>
+          </span>
+        </label>
+      </section>
+    ),
+    'Pasted text': <Paste run={run} />,
+    'Project Gutenberg': <Gutenberg run={run} />,
+    Wikipedia: <Wikipedia run={run} />,
+    'Shared shelf': <SharedShelf />,
   }
 
   return (
     <>
-      <h1>{t('Add a book')}</h1>
-      <div className="tabs" role="tablist">
-        {TABS.map((x) => (
-          <button key={x} role="tab" aria-selected={tab === x} onClick={() => setTab(x)}>
-            {t(x)}
+      <h1 id="add-book-heading">{t('Add a book')}</h1>
+      <div className="tabs import-tabs" role="tablist" aria-labelledby="add-book-heading">
+        {TABS.map((name, index) => (
+          <button
+            key={name}
+            id={`import-tab-${index}`}
+            role="tab"
+            aria-controls={`import-panel-${index}`}
+            aria-selected={tab === name}
+            tabIndex={tab === name ? 0 : -1}
+            onClick={() => setTab(name)}
+            onKeyDown={(e) => {
+              const destinations: Record<string, number> = {
+                ArrowLeft: (index + TABS.length - 1) % TABS.length,
+                ArrowRight: (index + 1) % TABS.length,
+                Home: 0,
+                End: TABS.length - 1,
+              }
+              const next = destinations[e.key]
+              if (typeof next !== 'number') return
+              e.preventDefault()
+              setTab(TABS[next]!)
+              e.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`#import-tab-${next}`)?.focus()
+            }}
+          >
+            {t(name)}
           </button>
         ))}
       </div>
-
-      {tab === 'File' && (
-        <section>
-          <div
-            className={`drop${over ? ' over' : ''}`}
-            onDragOver={(e) => (e.preventDefault(), setOver(true))}
-            onDragLeave={() => setOver(false)}
-            onDrop={(e) => (e.preventDefault(), setOver(false), addFiles(e.dataTransfer.files))}
-          >
-            <p>{t('Drop EPUB or TXT files here')}</p>
-            <button className="btn primary" onClick={() => fileRef.current?.click()}>
-              {t('Choose files')}
-            </button>
-            <input ref={fileRef} type="file" accept=".epub,.txt,.md,application/epub+zip,text/plain" multiple hidden onChange={(e) => (addFiles(e.target.files), (e.target.value = ''))} />
-          </div>
-          <label className="check">
-            <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />
-            {t('Keep the original file in my storage so I can download it later')}
-          </label>
-          <p className="quiet">{t('Files are read in your browser. Only DRM-free books can be imported.')}</p>
-        </section>
-      )}
-      {tab === 'Pasted text' && <Paste run={run} />}
-      {tab === 'Project Gutenberg' && <Gutenberg run={run} />}
-      {tab === 'Wikipedia' && <Wikipedia run={run} />}
-      {tab === 'Shared shelf' && <SharedShelf />}
-      {tab !== 'Shared shelf' && <Jobs jobs={jobs} />}
+      {TABS.map((name, index) => (
+        <div key={name} id={`import-panel-${index}`} role="tabpanel" aria-labelledby={`import-tab-${index}`} hidden={tab !== name} tabIndex={0}>
+          {(tab === name || name === 'Pasted text') && panels[name]}
+        </div>
+      ))}
+      <Jobs jobs={jobs} />
     </>
   )
 }
 
-type Run = (name: string, work: () => Promise<BookMeta>) => Promise<boolean>
+type Run = (name: string, work: (saving: () => void) => Promise<BookMeta>, queued?: boolean) => Promise<boolean>
 
 function Paste({ run }: { run: Run }) {
   const t = useT()
+  const formats = useFormats()
   const [title, setTitle] = useState('')
   const [text, setText] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const tooLong = text.length > MAX_PASTE_CHARS
   return (
     <form
-      className="stack"
+      className="stack paste-form"
       onSubmit={async (e) => {
         e.preventDefault()
-        if (submitting) return
+        if (submitting || tooLong || !text.trim()) return
         setSubmitting(true)
         const added = await run(title || t('Pasted text'), async () => upload(importPaste(text, title)))
         setSubmitting(false)
@@ -130,14 +202,21 @@ function Paste({ run }: { run: Run }) {
       }}
     >
       <label>
-        {t('Title')}
+        <span>{t('Title')} <small>{t('(optional)')}</small></span>
         <input value={title} onChange={(e) => setTitle(e.target.value)} />
       </label>
       <label>
         {t('Text')}
-        <textarea rows={10} value={text} onChange={(e) => setText(e.target.value)} required />
+        <textarea rows={10} value={text} onChange={(e) => setText(e.target.value)} aria-invalid={tooLong || undefined} aria-describedby="pasted-text-count" required />
       </label>
-      <button className="btn primary" disabled={submitting}>{t('Add to shelf')}</button>
+      <div className="paste-footer">
+        <small id="pasted-text-count" className={tooLong ? 'err' : undefined}>
+          {tooLong
+            ? t('Shorten the text to {limit} characters.', { limit: formats.number(MAX_PASTE_CHARS) })
+            : t(text.length === 1 ? '{count} character' : '{count} characters', { count: formats.number(text.length) })}
+        </small>
+        <button className="btn primary" disabled={submitting || tooLong || !text.trim()}>{t(submitting ? 'Saving to shelf' : 'Add to shelf')}</button>
+      </div>
     </form>
   )
 }

@@ -63,7 +63,12 @@ export function Shelf() {
 
   return (
     <>
-      {error && <p className="notice">{t(error)}</p>}
+      {error && (
+        <div className="notice shelf-notice" role="alert">
+          <p>{t(error)}</p>
+          <button className="btn small" onClick={() => void refresh()}>{t('Reload shelf')}</button>
+        </div>
+      )}
       {current ? (
         <section className="resume">
           <p className="quiet">{t('You were typing')}</p>
@@ -80,14 +85,17 @@ export function Shelf() {
         <h1>{t('Your shelf')}</h1>
       )}
 
-      {loaded && !books.length ? (
-        <section className="empty">
-          <p>{t('Your shelf is empty. Bring an EPUB or a text file, or pick a classic from Project Gutenberg.')}</p>
+      {loaded && !error && !books.length && (
+        <section className="empty" aria-labelledby="empty-shelf-title">
+          <h2 id="empty-shelf-title">{t('Your shelf is empty')}</h2>
+          <p>{t('Add a file, paste a passage, or pick a classic from Project Gutenberg.')}</p>
           <Link href="/add" className="btn primary">
             {t('Add a book')}
           </Link>
         </section>
-      ) : (
+      )}
+      {!loaded && !books.length && <p className="quiet" role="status">{t('Loading your shelf')}</p>}
+      {books.length > 0 && (
         <ul className="books">
           {books.map((b) => (
             <BookRow key={b.id} book={b}>

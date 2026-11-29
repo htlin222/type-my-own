@@ -6,6 +6,7 @@ export interface Imported extends ParsedBook {
 }
 
 export const MAX_FILE_BYTES = 50 * 1024 * 1024
+export const MAX_PASTE_CHARS = 5_000_000
 const TIMEOUT_MS = 60_000
 
 /** Hands the file to a one-shot Web Worker (see import.worker.ts) and waits for the parsed book. */
@@ -27,7 +28,8 @@ export function importFile(file: File): Promise<Imported> {
 }
 
 export function importPaste(text: string, title: string): Imported {
-  const content = parseTxt(text.slice(0, 5_000_000), title || 'Pasted text')
+  if (text.length > MAX_PASTE_CHARS) throw new Error('The pasted text is too long.')
+  const content = parseTxt(text, title || 'Pasted text')
   if (!content.chapters.length) throw new Error('Paste some text first.')
   return { title: title || content.chapters[0]!.paragraphs[0]!.slice(0, 60), author: '', language: '', source: 'paste', content }
 }

@@ -42,6 +42,28 @@ test('a file that is not a book is refused with a reason', async ({ page }) => {
   await expect(page.locator('.jobs .err')).toContainText(/not a valid EPUB/)
 })
 
+test('a batch shows the waiting file and reports results for each file', async ({ page }) => {
+  let releaseUpload!: () => void
+  const uploadGate = new Promise<void>((resolve) => { releaseUpload = resolve })
+  await page.route('**/api/books', async (route) => {
+    await uploadGate
+    await route.continue()
+  }, { times: 1 })
+  await page.goto('/add')
+  await page.locator('input[type=file]').setInputFiles([
+    { name: 'shoreline.epub', mimeType: 'application/epub+zip', buffer: epub(`Batch ${Date.now()}`) },
+    { name: 'broken.epub', mimeType: 'application/epub+zip', buffer: Buffer.from('not an EPUB') },
+  ])
+  try {
+    await expect(page.locator('.jobs .saving')).toContainText(/Saving to shelf|正在儲存到書架/)
+    await expect(page.locator('.jobs .queued')).toContainText('broken.epub')
+  } finally {
+    releaseUpload()
+  }
+  await expect(page.locator('.jobs .done')).toContainText(/Text and original file saved|已儲存文字和原始檔案/)
+  await expect(page.locator('.jobs .failed')).toContainText('broken.epub')
+})
+
 test('the server refuses text that did not come through the parser', async ({ request }) => {
   const post = (paragraphs: unknown[]) =>
     request.post('/api/books', { multipart: { meta: JSON.stringify({ title: 'Forged', source: 'epub' }), content: JSON.stringify({ chapters: [{ title: 'x', paragraphs }] }) } })
@@ -68,9 +90,17 @@ test('pasted text remains available to retry after a failed upload', async ({ pa
   const text = 'Storage test. 測試文字。'
   await page.route('**/api/books', (route) => route.fulfill({ status: 503, json: { error: 'Temporary upload failure.' } }), { times: 1 })
   await page.goto('/add')
-  await page.getByRole('tab', { name: /Pasted text|貼上文字/ }).click()
+  const file = page.getByRole('tab', { name: /^File$|^檔案$/ })
+  const paste = page.getByRole('tab', { name: /Pasted text|貼上文字/ })
+  await file.focus()
+  await file.press('ArrowRight')
+  await expect(paste).toBeFocused()
+  await expect(paste).toHaveAttribute('aria-selected', 'true')
   await page.getByLabel(/^Title|標題/).fill(title)
   await page.getByLabel(/^Text|內文/).fill(text)
+  await file.click()
+  await paste.click()
+  await expect(page.getByLabel(/^Text|內文/)).toHaveValue(text)
   const add = page.getByRole('button', { name: /Add to shelf|加入書架/ })
   await add.click()
   await expect(page.locator('.jobs .err')).toHaveText('Temporary upload failure.')
