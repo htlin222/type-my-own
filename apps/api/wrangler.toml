@@ -1,0 +1,51 @@
+# Top level = local development (`npm run dev`). Nothing here touches your Cloudflare account.
+name = "type-my-own-api"
+main = "src/index.ts"
+compatibility_date = "2025-10-01"
+
+[vars]
+# With no Access settings, every request is treated as this user. Local use only.
+DEV_USER_EMAIL = "you@localhost"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "type-my-own"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "type-my-own"
+
+[[durable_objects.bindings]]
+name = "PRESENCE"
+class_name = "Presence"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Presence"]
+
+# Production = `wrangler deploy --env production`. Fill in the three placeholders (see README).
+[env.production]
+name = "type-my-own-api"
+
+[env.production.vars]
+ACCESS_TEAM_DOMAIN = "YOUR-TEAM.cloudflareaccess.com"
+ACCESS_AUD = "YOUR-ACCESS-APPLICATION-AUD-TAG"
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "type-my-own"
+database_id = "YOUR-D1-DATABASE-ID"
+migrations_dir = "migrations"
+
+[[env.production.r2_buckets]]
+binding = "BUCKET"
+bucket_name = "type-my-own"
+
+[[env.production.durable_objects.bindings]]
+name = "PRESENCE"
+class_name = "Presence"
+
+[env.production.ai]
+binding = "AI"

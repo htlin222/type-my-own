@@ -1,0 +1,579 @@
+import {
+  accuracy,
+  charMatches,
+  charsBefore,
+  levelFor,
+  localDay,
+  prepareParagraph,
+  wpm,
+  xpFor,
+  type BookContent,
+  type BookMeta,
+  type Highlight,
+  type NgramMap,
+} from '@tmo/shared'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'wouter'
+import { NotesPanel } from '../components/NotesPanel'
+import { Appearance, SoundSettings, TypingSettings } from '../components/SettingsSections'
+import { api } from '../lib/api'
+import { useT } from '../lib/i18n'
+import { announce } from '../lib/live'
+import { useMe } from '../lib/me'
+import { flushSoon, loadContent, localProgress, queueProgress, queueSession, recallShelf } from '../lib/offline'
+import { useSettings, type Widget } from '../lib/settings'
+import { errorSound, keySound, setAmbient } from '../lib/sound'
+
+type Pos = { chapter: number; paragraph: number }
+const newSession = () => ({ id: crypto.randomUUID(), startedAt: 0, ms: 0, chars: 0, keystrokes: 0, errors: 0, ngrams: {} as NgramMap })
+const IDLE_MS = 5000
+const fmtTime = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`
+
+function Marked({ text, marks, onPick }: { text: string; marks: Highlight[]; onPick: (id: string) => void }) {
+  if (!marks.length) return <>{text}</>
+  const out: React.ReactNode[] = []
+  let at = 0
+  for (const h of marks) {
+    // Offsets can drift if the text was re-prepared; fall back to finding the quote.
+    let start = text.slice(h.start, h.end) === h.quote ? h.start : text.indexOf(h.quote)
+    if (start < at) start = text.indexOf(h.quote, at)
+    if (start < 0) continue
+    out.push(text.slice(at, start))
+    out.push(
+      <mark key={h.id} title={h.note || undefined} onClick={() => onPick(h.id)}>
+        {h.quote}
+      </mark>,
+    )
+    at = start + h.quote.length
+  }
+  out.push(text.slice(at))
+  return <>{out}</>
+}
+
+export function Reader({ id }: { id: string }) {
+  const t = useT()
+  const s = useSettings()
+  const me = useMe((m) => m.me)
+  const [book, setBook] = useState<BookMeta | null>(() => recallShelf().find((b) => b.id === id) ?? null)
+  const [content, setContent] = useState<BookContent | null>(null)
+  const [error, setError] = useState('')
+  const [pos, setPos] = useState<Pos>({ chapter: 0, paragraph: 0 })
+  const [typed, setTyped] = useState('')
+  const [composing, setComposing] = useState('')
+  const [focused, setFocused] = useState(false)
+  const [zen, setZen] = useState(false)
+  const [panel, setPanel] = useState<null | 'chapters' | 'notes' | 'look'>(null)
+  const [finished, setFinished] = useState(false)
+  const [highlights, setHighlights] = useState<Highlight[]>([])
+  const [pick, setPick] = useState<{ x: number; y: number; h: Omit<Highlight, 'id' | 'createdAt' | 'note'> } | null>(null)
+  const [visit, setVisit] = useState({ chars: 0, keystrokes: 0, errors: 0, ms: 0 })
+  const [caret, setCaret] = useState({ x: 0, y: 0, h: 0, w: 0, ready: false })
+
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const pageRef = useRef<HTMLDivElement>(null)
+  const markRef = useRef<HTMLSpanElement>(null)
+  const nextRef = useRef<HTMLSpanElement>(null)
+  const sess = useRef(newSession())
+  const tally = useRef({ chars: 0, keystrokes: 0, errors: 0, ms: 0 })
+  const lastKey = useRef(0)
+  const watermark = useRef(0)
+  const isComposing = useRef(false)
+  const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const lastAnnounce = useRef(0)
+  const lastCaretTop = useRef(-1)
+  const baseXp = useRef<number | null>(null)
+  if (baseXp.current === null && me) baseXp.current = me.xp
+
+  const chapter = content?.chapters[pos.chapter]
+  const target = useMemo(() => (chapter ? prepareParagraph(chapter.paragraphs[pos.paragraph] ?? '', s.forgiving) : ''), [chapter, pos.paragraph, s.forgiving])
+
+  // ── Loading ────────────────────────────────────────────────────────────────
+  useEffect(() => {
+    let alive = true
+    Promise.all([api<BookMeta>(`/books/${id}`).catch((e) => (book ? book : Promise.reject(e))), loadContent(id)])
+      .then(([b, c]) => {
+        if (!alive) return
+        const local = localProgress(id)
+        const p = local && local.updatedAt > (b.progress?.updatedAt ?? 0) ? local : b.progress
+        const ch = Math.min(p?.chapter ?? 0, c.chapters.length - 1)
+        setBook(b)
+        setContent(c)
+        setPos({ chapter: ch, paragraph: Math.min(p?.paragraph ?? 0, c.chapters[ch]!.paragraphs.length - 1) })
+        setFinished(!!p?.finishedAt)
+      })
+      .catch((e) => alive && setError(e.message))
+    api<Highlight[]>(`/books/${id}/highlights`).then((h) => alive && setHighlights(h)).catch(() => {})
+    return () => void (alive = false)
+  }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Saving ─────────────────────────────────────────────────────────────────
+  const flushSession = useCallback(() => {
+    const x = sess.current
+    if (x.chars > 0) {
+      queueSession({ id: x.id, bookId: id, startedAt: x.startedAt, durationMs: x.ms, chars: x.chars, keystrokes: x.keystrokes, errors: x.errors, day: localDay(new Date(x.startedAt)), ngrams: x.ngrams })
+      flushSoon(300)
+    }
+    sess.current = newSession()
+    lastKey.current = 0
+  }, [id])
+
+  const saveProgress = useCallback(
+    (p: Pos, done = false) => {
+      if (!content) return
+      queueProgress(id, { ...p, positionChars: charsBefore(content, p.chapter, p.paragraph), updatedAt: Date.now(), finishedAt: done ? Date.now() : null })
+      flushSoon(done ? 300 : 4000)
+    },
+    [content, id],
+  )
+
+  useEffect(() => {
+    const onHide = () => document.visibilityState === 'hidden' && flushSession()
+    document.addEventListener('visibilitychange', onHide)
+    return () => {
+      document.removeEventListener('visibilitychange', onHide)
+      clearTimeout(idleTimer.current)
+      flushSession()
+      announce(null)
+      setAmbient('off', 0)
+    }
+  }, [flushSession])
+
+  const goTo = useCallback(
+    (p: Pos, save = true) => {
+      setPos(p)
+      setTyped('')
+      setComposing('')
+      watermark.current = 0
+      if (inputRef.current) inputRef.current.value = ''
+      if (save) saveProgress(p)
+    },
+    [saveProgress],
+  )
+
+  const step = useCallback(
+    (dir: 1 | -1) => {
+      if (!content) return
+      let { chapter: c, paragraph: p } = pos
+      p += dir
+      if (p < 0) {
+        if (c === 0) return
+        c--
+        p = content.chapters[c]!.paragraphs.length - 1
+      } else if (p >= content.chapters[c]!.paragraphs.length) {
+        if (c === content.chapters.length - 1) {
+          flushSession()
+          saveProgress(pos, true)
+          setFinished(true)
+          return
+        }
+        c++
+        p = 0
+        window.scrollTo({ top: 0 })
+        lastCaretTop.current = -1
+      }
+      goTo({ chapter: c, paragraph: p })
+    },
+    [content, pos, goTo, flushSession, saveProgress],
+  )
+
+  // ── Typing ─────────────────────────────────────────────────────────────────
+  const process = (raw: string) => {
+    const el = inputRef.current!
+    let next = raw.replace(/\n/g, ' ')
+    // Forgive the space or Enter people press out of habit after finishing a paragraph.
+    if (target[0] !== ' ') next = next.replace(/^ +/, '')
+    if (next.length > target.length) next = next.slice(0, target.length)
+
+    let k = 0
+    while (k < typed.length && k < next.length && typed[k] === next[k]) k++
+    const added = next.slice(k)
+    if (added) {
+      const now = performance.now()
+      const gap = lastKey.current ? now - lastKey.current : 0
+      const active = gap > IDLE_MS ? 0 : gap
+      lastKey.current = now
+      const x = sess.current
+      if (!x.startedAt) x.startedAt = Date.now() - active
+      x.ms += active
+      tally.current.ms += active
+
+      for (let j = 0; j < added.length; j++) {
+        const i = k + j
+        const ok = charMatches(target[i]!, added[j]!, s.forgiving)
+        x.keystrokes++
+        tally.current.keystrokes++
+        if (!ok) {
+          x.errors++
+          tally.current.errors++
+          if (s.errorSound) errorSound(s.keyVolume)
+        } else if (i >= watermark.current) {
+          // Each character earns credit once, so retyping a line cannot inflate the numbers.
+          watermark.current = i + 1
+          x.chars++
+          tally.current.chars++
+        }
+        // Letter-pair timing only makes sense for single keystrokes of Latin text.
+        if (added.length === 1 && active > 0 && active < 2000) {
+          for (const n of [2, 3]) {
+            const gram = target.slice(i - n + 1, i + 1).toLowerCase()
+            if (gram.length === n && /^[a-z]+$/.test(gram)) {
+              const g = (x.ngrams[gram] ??= [0, 0, 0])
+              g[0]++
+              if (!ok) g[1]++
+              g[2] += Math.round(active)
+            }
+          }
+        }
+        if (!ok && s.mode === 'stop') {
+          next = next.slice(0, i)
+          break
+        }
+      }
+      keySound(s.keySound, s.keyVolume)
+      if (s.ambient !== 'off') setAmbient(s.ambient, s.ambientVolume)
+      setVisit({ ...tally.current })
+
+      clearTimeout(idleTimer.current)
+      idleTimer.current = setTimeout(() => {
+        flushSession()
+        announce(null)
+      }, 30000)
+      if (now - lastAnnounce.current > 10000 && book) {
+        lastAnnounce.current = now
+        announce(book.title, wpm(tally.current.chars, tally.current.ms))
+      }
+    }
+
+    if (el.value !== next) el.value = next
+    setTyped(next)
+    setComposing('')
+    if (next.length === target.length) {
+      let clean = true
+      if (s.mode !== 'flow') for (let i = 0; i < next.length; i++) if (!charMatches(target[i]!, next[i]!, s.forgiving)) clean = false
+      if (clean) step(1)
+    }
+  }
+
+  const onInput = (e: React.FormEvent<HTMLTextAreaElement>) => {
+    const el = e.currentTarget
+    if (isComposing.current || (e.nativeEvent as InputEvent).isComposing) {
+      setComposing(el.value.slice(typed.length))
+      return
+    }
+    process(el.value)
+  }
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
+      e.preventDefault() // the caret always sits at the end of what has been typed
+    } else if (e.key === 'Tab') {
+      e.preventDefault()
+      step(e.shiftKey ? -1 : 1)
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+    } else if (e.key === 'Escape') {
+      if (zen) setZen(false)
+      else e.currentTarget.blur()
+    } else if (e.altKey && ['KeyZ', 'KeyC', 'KeyN'].includes(e.code)) {
+      e.preventDefault()
+      if (e.code === 'KeyZ') setZen((z) => !z)
+      else setPanel(e.code === 'KeyC' ? 'chapters' : 'notes')
+    }
+  }
+
+  // Any printable key picks typing back up, wherever focus was left.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && panel) return setPanel(null)
+      const el = document.activeElement
+      if (panel || finished || e.metaKey || e.ctrlKey || e.altKey || e.key.length !== 1) return
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || el instanceof HTMLButtonElement) return
+      inputRef.current?.focus()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [panel, finished])
+
+  useEffect(() => {
+    if (content && !panel && !finished) inputRef.current?.focus({ preventScroll: true })
+  }, [content, panel, finished, pos.chapter])
+
+  // ── Caret and typewriter scrolling ─────────────────────────────────────────
+  useLayoutEffect(() => {
+    const mark = markRef.current
+    const page = pageRef.current
+    if (!mark || !page) return
+    const place = () => {
+      const m = mark.getBoundingClientRect()
+      const p = page.getBoundingClientRect()
+      const n = nextRef.current?.getBoundingClientRect()
+      setCaret({ x: m.left - p.left, y: m.top - p.top, h: m.height, w: n && n.width > 0 && n.top === m.top ? n.width : m.height * 0.45, ready: true })
+      if (Math.abs(m.top - lastCaretTop.current) > 2) {
+        const first = lastCaretTop.current < 0
+        lastCaretTop.current = m.top
+        const off = m.top - window.innerHeight * 0.38
+        if (first || Math.abs(off) > m.height * 0.9) {
+          const calm = first || matchMedia('(prefers-reduced-motion: reduce)').matches
+          window.scrollBy({ top: off, behavior: calm ? 'auto' : 'smooth' })
+          lastCaretTop.current = m.top - off
+        }
+      }
+    }
+    place()
+    document.fonts?.ready.then(place)
+    window.addEventListener('resize', place)
+    return () => window.removeEventListener('resize', place)
+  }, [typed, composing, pos, content, s.font, s.fontSize, s.lineWidth, zen, finished])
+
+  // ── Highlights ─────────────────────────────────────────────────────────────
+  const onMouseUp = () => {
+    const sel = getSelection()
+    if (!sel || sel.isCollapsed || !sel.rangeCount) {
+      setPick(null)
+      if (!panel) inputRef.current?.focus({ preventScroll: true })
+      return
+    }
+    const range = sel.getRangeAt(0)
+    const within = (n: Node) => (n instanceof Element ? n : n.parentElement)?.closest<HTMLElement>('[data-p]')
+    const el = within(range.startContainer)
+    if (!el || el !== within(range.endContainer)) return setPick(null)
+    const pre = document.createRange()
+    pre.selectNodeContents(el)
+    pre.setEnd(range.startContainer, range.startOffset)
+    const quote = range.toString()
+    const start = pre.toString().length
+    const r = range.getBoundingClientRect()
+    if (quote.trim()) setPick({ x: r.left + r.width / 2, y: r.top, h: { bookId: id, chapter: pos.chapter, paragraph: Number(el.dataset.p), start, end: start + quote.length, quote } })
+  }
+
+  const addHighlight = () => {
+    if (!pick) return
+    const h: Highlight = { ...pick.h, id: crypto.randomUUID(), note: '', createdAt: Date.now() }
+    setHighlights((all) => [...all, h].sort((a, b) => a.chapter - b.chapter || a.paragraph - b.paragraph || a.start - b.start))
+    api(`/highlights/${h.id}`, { method: 'PUT', json: h }).catch((e) => setError(e.message))
+    getSelection()?.removeAllRanges()
+    setPick(null)
+    inputRef.current?.focus({ preventScroll: true })
+  }
+
+  // ── Render ─────────────────────────────────────────────────────────────────
+  if (error && !content) {
+    return (
+      <main className="gate">
+        <h1>{t('This book could not be opened')}</h1>
+        <p>{error}</p>
+        <Link href="/" className="btn primary">
+          {t('Back to your shelf')}
+        </Link>
+      </main>
+    )
+  }
+  if (!content || !chapter || !book) return <main className="gate quiet">{t('Opening the book')}</main>
+
+  const acc = accuracy(visit.keystrokes, visit.errors)
+  const speed = wpm(visit.chars, visit.ms)
+  const total = book.charCount || 1
+  const done = finished ? total : charsBefore(content, pos.chapter, pos.paragraph) + Math.min(typed.length, target.length)
+  const pct = Math.min(100, (done / total) * 100)
+  const xp = (baseXp.current ?? 0) + xpFor(visit.chars, acc)
+  const widgets: Record<Widget, [string, string]> = {
+    wpm: s.unit === 'cpm' ? [String(Math.round(speed * 5)), 'cpm'] : [String(Math.round(speed)), 'wpm'],
+    accuracy: [`${(acc * 100).toFixed(acc === 1 ? 0 : 1)}%`, t('accuracy')],
+    progress: [`${pct.toFixed(1)}%`, t('of the book')],
+    xp: [xp.toLocaleString(), `XP, ${t('level')} ${levelFor(xp).level}`],
+    time: [fmtTime(visit.ms), t('typing time')],
+  }
+  const statsEl = (
+    <dl className="stats" data-testid="stats">
+      {s.widgets.map((w) => (
+        <div key={w}>
+          <dt>{widgets[w][1]}</dt>
+          <dd data-testid={`stat-${w}`}>{widgets[w][0]}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+
+  const runs: { ok: boolean; text: string }[] = []
+  for (let i = 0; i < typed.length; i++) {
+    const ok = charMatches(target[i]!, typed[i]!, s.forgiving)
+    const last = runs[runs.length - 1]
+    if (last && last.ok === ok) last.text += target[i]
+    else runs.push({ ok, text: target[i]! })
+  }
+  const from = Math.max(0, pos.paragraph - 30)
+  const to = Math.min(chapter.paragraphs.length, pos.paragraph + 50)
+  const marksFor = (p: number) => highlights.filter((h) => h.chapter === pos.chapter && h.paragraph === p)
+
+  return (
+    <div className={`reader${zen ? ' zen' : ''}`} style={{ '--read-font': `var(--font-${s.font})`, '--read-size': `${s.fontSize}px`, '--read-width': `${s.lineWidth}ch` } as React.CSSProperties}>
+      <div className="hairline" style={{ '--pct': `${pct}%` } as React.CSSProperties} role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label={t('Typed so far')} />
+      <header className="running-head">
+        <Link href="/" className="back" aria-label={t('Back to your shelf')}>
+          ←
+        </Link>
+        <button className="where" onClick={() => setPanel('chapters')} title="Alt+C">
+          <span className="where-book">{book.title}</span>
+          <span className="where-chapter">{chapter.title}</span>
+        </button>
+        {s.statsAt === 'top' && statsEl}
+        <div className="tools">
+          <button onClick={() => setPanel('notes')} title="Alt+N">
+            {t('Notes')}
+            {highlights.length > 0 && ` ${highlights.length}`}
+          </button>
+          <button onClick={() => setPanel('look')}>{t('Look and sound')}</button>
+          <button onClick={() => setZen(true)} title="Alt+Z">
+            {t('Zen')}
+          </button>
+        </div>
+      </header>
+
+      {finished ? (
+        <main className="gate">
+          <h1>{t('You typed the whole book')}</h1>
+          <p>
+            {book.title}, {total.toLocaleString()} {t('characters')}.
+          </p>
+          <div className="row">
+            <Link href="/" className="btn primary">
+              {t('Back to your shelf')}
+            </Link>
+            <button
+              className="btn"
+              onClick={() => {
+                setFinished(false)
+                goTo({ chapter: 0, paragraph: 0 })
+              }}
+            >
+              {t('Type it again')}
+            </button>
+          </div>
+        </main>
+      ) : (
+        <main className="page" ref={pageRef} onMouseUp={onMouseUp} lang={book.language || undefined}>
+          <h2 className="chapter-title">{chapter.title}</h2>
+          {from > 0 && <p className="quiet elided">{t('Earlier paragraphs are folded away.')}</p>}
+          {chapter.paragraphs.slice(from, to).map((raw, k) => {
+            const i = from + k
+            if (i !== pos.paragraph) {
+              return (
+                <p key={i} className={i < pos.paragraph ? 'done' : 'todo'}>
+                  <button className="gutter" onClick={() => goTo({ chapter: pos.chapter, paragraph: i })} title={t('Type from here')} aria-label={`${t('Type from paragraph')} ${i + 1}`}>
+                    {i + 1}
+                  </button>
+                  <span data-p={i}>
+                    <Marked text={prepareParagraph(raw, s.forgiving)} marks={marksFor(i)} onPick={() => setPanel('notes')} />
+                  </span>
+                </p>
+              )
+            }
+            return (
+              <p key={i} className="active" data-testid="active">
+                <span className="gutter here" aria-hidden>
+                  {i + 1}
+                </span>
+                {runs.map((r, n) => (
+                  <span key={n} className={r.ok ? 'ok' : 'bad'}>
+                    {r.text}
+                  </span>
+                ))}
+                {composing && <span className="composing">{composing}</span>}
+                <span ref={markRef} className="mark">
+                  {'⁠'}
+                </span>
+                <span ref={nextRef} className="rest" data-testid="rest">
+                  {target[typed.length] ?? ''}
+                </span>
+                <span className="rest">{target.slice(typed.length + 1)}</span>
+              </p>
+            )
+          })}
+          <div
+            className={`caret ${s.caret}${s.smoothCaret ? ' smooth' : ''}${focused ? '' : ' idle'}`}
+            style={{ transform: `translate(${caret.x}px, ${caret.y}px)`, height: caret.h, width: s.caret === 'line' ? undefined : caret.w, visibility: caret.ready ? 'visible' : 'hidden' }}
+          />
+          <textarea
+            ref={inputRef}
+            className="capture"
+            style={{ left: caret.x, top: caret.y, height: caret.h || 24 }}
+            aria-label={t('Type the highlighted paragraph')}
+            autoCapitalize="off"
+            autoCorrect="off"
+            autoComplete="off"
+            spellCheck={false}
+            onInput={onInput}
+            onKeyDown={onKeyDown}
+            onPaste={(e) => e.preventDefault()}
+            onCompositionStart={() => (isComposing.current = true)}
+            onCompositionEnd={(e) => {
+              isComposing.current = false
+              process(e.currentTarget.value)
+            }}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+          />
+          {!focused && !panel && (
+            <p className="nudge" role="status">
+              {t('Press any key to keep typing')}
+            </p>
+          )}
+        </main>
+      )}
+
+      {s.statsAt === 'bottom' && !finished && <footer className="running-foot">{statsEl}</footer>}
+      {zen && (
+        <button className="zen-exit" onClick={() => setZen(false)}>
+          {t('Leave zen')} (Esc)
+        </button>
+      )}
+      {pick && (
+        <button className="pick" style={{ left: pick.x, top: pick.y }} onMouseDown={(e) => e.preventDefault()} onClick={addHighlight}>
+          {t('Highlight')}
+        </button>
+      )}
+
+      {panel && (
+        <aside className="panel" role="dialog" aria-label={t(panel === 'chapters' ? 'Chapters' : panel === 'notes' ? 'Notes' : 'Look and sound')}>
+          <header>
+            <h2>{t(panel === 'chapters' ? 'Chapters' : panel === 'notes' ? 'Notes' : 'Look and sound')}</h2>
+            <button className="btn small" onClick={() => setPanel(null)} autoFocus>
+              {t('Close')}
+            </button>
+          </header>
+          {panel === 'chapters' && (
+            <ol className="chapters">
+              {content.chapters.map((ch, i) => (
+                <li key={i}>
+                  <button
+                    aria-current={i === pos.chapter ? 'true' : undefined}
+                    className={i < pos.chapter ? 'past' : ''}
+                    onClick={() => {
+                      setFinished(false)
+                      lastCaretTop.current = -1
+                      goTo({ chapter: i, paragraph: 0 })
+                      setPanel(null)
+                    }}
+                  >
+                    <span>{ch.title}</span>
+                    <small>{Math.round(ch.paragraphs.reduce((n, p) => n + p.length, 0) / 100) / 10}k</small>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
+          {panel === 'notes' && <NotesPanel book={book} content={content} highlights={highlights} setHighlights={setHighlights} />}
+          {panel === 'look' && (
+            <div className="stack">
+              <Appearance compact />
+              <TypingSettings />
+              <SoundSettings />
+            </div>
+          )}
+        </aside>
+      )}
+      {panel && <div className="scrim" onClick={() => setPanel(null)} />}
+    </div>
+  )
+}

@@ -1,0 +1,21 @@
+{
+  "name": "@tmo/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "db:local": "wrangler d1 migrations apply type-my-own --local",
+    "typecheck": "tsc -p .",
+    "deploy": "wrangler d1 migrations apply type-my-own --remote --env production && wrangler deploy --env production"
+  },
+  "dependencies": {
+    "@tmo/shared": "*",
+    "hono": "^4.13.0",
+    "jose": "^6.0.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260101.0",
+    "wrangler": "^4.169.0"
+  }
+}

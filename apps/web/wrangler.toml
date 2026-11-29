@@ -1,0 +1,9 @@
+name = "type-my-own"
+pages_build_output_dir = "dist"
+compatibility_date = "2025-10-01"
+
+# The Pages site forwards /api/* to the Worker over a service binding (functions/api/[[path]].ts),
+# so the browser only ever talks to one origin and one Access application covers both.
+[[services]]
+binding = "API"
+service = "type-my-own-api"

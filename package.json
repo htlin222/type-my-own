@@ -1,0 +1,20 @@
+{
+  "name": "type-my-own",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "dev": "npm run db:local && (npm run dev -w @tmo/api & npm run dev -w @tmo/web & wait)",
+    "db:local": "npm run db:local -w @tmo/api",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "build": "npm run build -w @tmo/web",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.50.0",
+    "happy-dom": "^20.0.0",
+    "typescript": "^5.7.0",
+    "vitest": "^4.1.0"
+  }
+}

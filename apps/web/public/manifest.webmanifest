@@ -1,0 +1,10 @@
+{
+  "name": "Type My Own",
+  "short_name": "Type My Own",
+  "description": "Retype your own books to practise typing.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#E8ECEF",
+  "theme_color": "#E8ECEF",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

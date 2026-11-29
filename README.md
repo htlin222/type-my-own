@@ -1,0 +1,67 @@
+# type-my-own
+
+Practise typing by retyping your own books. Import an EPUB or text file, pick up where you
+left off on any device, and keep every byte in your own Cloudflare account.
+
+## What it does
+
+| | |
+|---|---|
+| **Books** | EPUB, TXT and pasted text (parsed in the browser), any Project Gutenberg book, any Wikipedia article. Original files are kept in R2 and can be downloaded again. |
+| **Typing** | Live speed and accuracy, three mistake modes, forgiving punctuation (straight quotes for curly, `-` for any dash, `...` for an ellipsis), IME input for Chinese, Japanese and Korean, typewriter scrolling, zen mode (`Alt+Z`), skip or go back a paragraph (`Tab` / `Shift+Tab`), start from any paragraph or chapter. |
+| **Notes** | Highlight any passage, attach notes, copy them all as Markdown. |
+| **Progress** | Year heat map, speed by day, streak, XP and levels, weakest letter pairs and triples by error rate and by speed, time per book. |
+| **People** | XP leaderboard (all time or last 7 days), follow others, see who is typing right now. Everyone on the Access guest list is a member; a profile can be hidden. |
+| **Look and sound** | 28 themes plus a custom one, six typefaces, three caret styles, synthesised key and background sounds (no audio files). English and 繁體中文 interface. |
+| **Offline** | Installable PWA. Book text is cached on the device; typing done offline is queued and synced later. |
+| **Your data** | One-click JSON export of everything, and one-click deletion. |
+
+## Layout
+
+```
+apps/web         React + Vite PWA, deployed to Cloudflare Pages
+apps/api         Hono API on a Worker: D1 (records), R2 (book text and files),
+                 a Durable Object (live presence), Workers AI (one-line summary and genre on import)
+packages/shared  Text parsing, matching rules and scoring used by both sides
+e2e              Playwright tests that type a book through in a real browser
+```
+
+The Pages site forwards `/api/*` to the Worker through a service binding, so one Cloudflare Access
+application (email one-time code, allowlist) protects both. The Worker verifies the Access token itself.
+
+## Run it locally
+
+```sh
+npm install
+npm run dev        # API on :8787, app on http://localhost:5173
+```
+
+Local mode uses an on-disk D1 and R2 under `apps/api/.wrangler` and signs you in as `you@localhost`.
+Project Gutenberg and Wikipedia imports need internet access; Workers AI is skipped locally.
+
+```sh
+npm run typecheck && npm test   # unit tests
+npm run build && npm run e2e    # browser tests (PW_CHANNEL=chrome uses your installed Chrome)
+```
+
+## Deploy to your Cloudflare account
+
+1. Create the storage:
+   ```sh
+   cd apps/api
+   npx wrangler d1 create type-my-own       # copy the database_id it prints
+   npx wrangler r2 bucket create type-my-own
+   ```
+2. In Zero Trust, add a self-hosted Access application for the domain you will use, with a policy
+   that allows your email addresses (one-time PIN). Copy its **Application Audience (AUD) tag**.
+3. Fill in the three placeholders in `apps/api/wrangler.toml` under `[env.production]`:
+   `database_id`, `ACCESS_TEAM_DOMAIN` (`<team>.cloudflareaccess.com`), `ACCESS_AUD`.
+4. Create the Pages project once: `npx wrangler pages project create type-my-own --production-branch main`.
+5. Add the repository secrets `CLOUDFLARE_API_TOKEN` (Workers, Pages, D1, R2 edit) and `CLOUDFLARE_ACCOUNT_ID`.
+
+Every push runs typecheck, unit tests, a build and the browser tests. A push to `main` then applies
+D1 migrations, deploys the Worker and deploys the Pages site. To deploy by hand:
+`npm run deploy -w @tmo/api && npm run build && npm run deploy -w @tmo/web`.
+
+If the Access variables are left empty in production the API refuses every request rather than
+falling back to the local sign-in, because `DEV_USER_EMAIL` is only set in the local config.
