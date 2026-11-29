@@ -14,6 +14,11 @@ export function People() {
 
   const load = () => api<Person[]>('/people').then(setPeople).catch((e) => setError(e.message))
   useEffect(() => void load(), [])
+  // Someone who joined after this page opened is in the live roster but not yet in the list: fetch them.
+  const strangers = people ? roster.filter((r) => !people.some((p) => p.id === r.id)).length : 0
+  useEffect(() => {
+    if (strangers) load()
+  }, [strangers])
 
   const score = (p: Person) => (period === 'week' ? p.weekXp : p.xp)
   const rows = (people ?? []).filter((p) => !only || p.following || p.me).sort((a, b) => score(b) - score(a))

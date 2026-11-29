@@ -80,7 +80,7 @@ export function Reader({ id }: { id: string }) {
   const watermark = useRef(0)
   const isComposing = useRef(false)
   const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const lastAnnounce = useRef(0)
+  const lastAnnounce = useRef(-Infinity)
   const lastCaretTop = useRef(-1)
   const baseXp = useRef<number | null>(null)
   if (baseXp.current === null && me) baseXp.current = me.xp

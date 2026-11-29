@@ -488,7 +488,7 @@ app.get('/api/stats', async (c) => {
   const [totals, daily, ngrams, books, cloze] = await db.batch([
     db
       .prepare(
-        'SELECT COUNT(*) AS sessions, COALESCE(SUM(chars),0) AS chars, COALESCE(SUM(keystrokes),0) AS keystrokes, COALESCE(SUM(errors),0) AS errors, COALESCE(SUM(duration_ms),0) AS ms, COALESCE(MAX(CASE WHEN chars >= 150 THEN wpm END),0) AS bestWpm FROM sessions WHERE user_id = ?',
+        'SELECT COUNT(*) AS sessions, COALESCE(SUM(chars),0) AS chars, COALESCE(SUM(keystrokes),0) AS keystrokes, COALESCE(SUM(errors),0) AS errors, COALESCE(SUM(duration_ms),0) AS ms, COALESCE(MAX(CASE WHEN chars >= 150 THEN wpm END), MAX(wpm), 0) AS bestWpm FROM sessions WHERE user_id = ?',
       )
       .bind(u.id),
     db

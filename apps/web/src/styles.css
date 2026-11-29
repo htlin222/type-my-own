@@ -522,6 +522,7 @@ tbody th {
 }
 table.wide th {
   white-space: normal;
+  overflow-wrap: anywhere;
   width: 45%;
 }
 td.bar {
@@ -1041,7 +1042,10 @@ button.gutter:hover {
 
 @media (max-width: 760px) {
   .shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .main {
+    padding-bottom: 7rem;
   }
   .rail {
     position: fixed;

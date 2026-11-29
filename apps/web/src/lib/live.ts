@@ -5,6 +5,8 @@ export type Seat = { id: string; name: string; book: string | null; wpm: number 
 let socket: WebSocket | null = null
 let roster: Seat[] = []
 let retry = 1000
+// The latest status is kept so it can be sent as soon as the socket opens, and again after a reconnect.
+let status: { book: string | null; wpm: number } = { book: null, wpm: 0 }
 const listeners = new Set<(r: Seat[]) => void>()
 
 function connect() {
@@ -14,7 +16,10 @@ function connect() {
   } catch {
     return
   }
-  socket.onopen = () => (retry = 1000)
+  socket.onopen = () => {
+    retry = 1000
+    if (status.book) socket?.send(JSON.stringify(status))
+  }
   socket.onmessage = (e) => {
     try {
       roster = JSON.parse(e.data)
@@ -29,8 +34,9 @@ function connect() {
 }
 
 export function announce(book: string | null, wpm = 0) {
+  status = { book, wpm: Math.round(wpm) }
   connect()
-  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ book, wpm }))
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(status))
 }
 
 export function useRoster(): Seat[] {
