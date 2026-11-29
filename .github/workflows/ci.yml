@@ -1,44 +1,25 @@
-name: CI
+name: CI and release
 
 on:
-  push:
   pull_request:
+    branches: [main]
+  push:
+
+permissions:
+  contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  classify:
-    name: Classify changes
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      code: ${{ steps.filter.outputs.code }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dorny/paths-filter@v3
-        id: filter
-        with:
-          filters: |
-            code:
-              - 'apps/**'
-              - 'packages/**'
-              - 'e2e/**'
-              - 'package*.json'
-              - '*.config.ts'
-              - 'tsconfig*.json'
-              - '.github/workflows/**'
-
   check:
-    name: Typecheck and unit tests
-    needs: classify
-    if: needs.classify.outputs.code == 'true'
+    name: Build and test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -46,21 +27,6 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-
-  ship:
-    name: Build, e2e, deploy
-    needs: check
-    runs-on: ubuntu-latest
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e
@@ -69,10 +35,69 @@ jobs:
         with:
           name: playwright-traces
           path: test-results
-      # Deploys only from main, and only once the Cloudflare secrets exist.
-      - name: Deploy API (D1 migrations, then the Worker)
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && env.CLOUDFLARE_API_TOKEN != ''
-        run: npm run deploy -w @tmo/api
-      - name: Deploy web (Pages)
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && env.CLOUDFLARE_API_TOKEN != ''
-        run: npm run deploy -w @tmo/web -- --branch main
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: web
+          path: apps/web/dist
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy production
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: apps/web/dist
+      - name: Apply migrations and deploy with Wrangler
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          : "${CLOUDFLARE_API_TOKEN:?Set the CLOUDFLARE_API_TOKEN repository secret}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?Set the CLOUDFLARE_ACCOUNT_ID repository secret}"
+          npm run deploy -w @tmo/api
+          npm run deploy -w @tmo/web -- --branch main
+
+  release:
+    name: Publish GitHub release
+    needs: deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tag and publish the deployed commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tags=$(git tag --list --sort=-version:refname)
+          published=$(git tag --points-at "$GITHUB_SHA" --sort=-version:refname)
+          version=$(awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ { print; exit }' <<< "$published")
+          if [[ -z "$version" ]]; then
+            previous=$(awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ { print; exit }' <<< "$tags")
+            if [[ -n "$previous" ]]; then
+              IFS=. read -r major minor patch <<< "${previous#v}"
+              version="v$major.$minor.$((10#$patch + 1))"
+            else
+              version=v0.1.0
+            fi
+          elif gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$version already exists for this commit"
+            exit 0
+          fi
+          gh release create "$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$version" --generate-notes
