@@ -36,6 +36,24 @@ test('typing offline is kept and reaches the server after reconnecting', async (
   await expect.poll(async () => (await (await context.request.get(`/api/books/${id}`)).json()).progress?.paragraph, { timeout: 10_000 }).toBe(1)
 })
 
+test('the API rejects a session queue for a different account or an oversized batch', async ({ request }) => {
+  const mismatched = await request.post('/api/sessions', { headers: { 'x-tmo-account': 'another-account' }, data: { sessions: [] } })
+  expect(mismatched.status()).toBe(409)
+  const oversized = await request.post('/api/sessions', { data: { sessions: Array(101).fill(null) } })
+  expect(oversized.status()).toBe(400)
+})
+
+test('the API records typing sessions measured with fractional milliseconds', async ({ request }) => {
+  const count = async () => (await (await request.get('/api/stats')).json()).totals.sessions
+  const before = await count()
+  const response = await request.post('/api/sessions', { data: { sessions: [{
+    id: crypto.randomUUID(), bookId: 'session-timing', startedAt: Date.now() - 1000.25,
+    durationMs: 1000.25, chars: 5, keystrokes: 5, errors: 0, day: new Date().toISOString().slice(0, 10), ngrams: {},
+  }] } })
+  expect(response.ok()).toBe(true)
+  expect(await count()).toBe(before + 1)
+})
+
 test('someone typing shows up live on the People page', async ({ page, browser }) => {
   const id = await addBook(page, `Live ${Date.now()}`, 'A line to share with the room.')
   await page.request.patch(`/api/books/${id}`, { data: { shared: true } })

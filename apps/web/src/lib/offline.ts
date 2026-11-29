@@ -1,6 +1,6 @@
-import type { BookContent, BookMeta, Progress, SessionRecord } from '@tmo/shared'
+import { SESSION_BATCH_SIZE, type BookContent, type BookMeta, type Progress, type SessionRecord } from '@tmo/shared'
 import { del, get, set } from 'idb-keyval'
-import { api } from './api'
+import { api, ApiError } from './api'
 
 // Book text is cached on the device so a book can be typed with no connection.
 export async function loadContent(id: string): Promise<BookContent> {
@@ -30,15 +30,53 @@ export function recallShelf(): BookMeta[] {
 // Outbox: everything typed is written here first and sent when the network allows.
 type Outbox = { sessions: SessionRecord[]; progress: Record<string, Progress> }
 const KEY = 'tmo.outbox'
+const volatile = new Map<string, Outbox>()
 
-function read(): Outbox {
+function cachedAccountId(): string | null {
   try {
-    return { sessions: [], progress: {}, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }
+    const id: unknown = JSON.parse(localStorage.getItem('tmo.me') ?? 'null')?.id
+    return typeof id === 'string' && id ? id : null
+  } catch {
+    return null
+  }
+}
+
+function read(account: string): Outbox {
+  const pending = volatile.get(account)
+  if (pending) return { sessions: [...pending.sessions], progress: { ...pending.progress } }
+  try {
+    return { sessions: [], progress: {}, ...JSON.parse(localStorage.getItem(`${KEY}.${account}`) ?? '{}') }
   } catch {
     return { sessions: [], progress: {} }
   }
 }
-const write = (o: Outbox) => localStorage.setItem(KEY, JSON.stringify(o))
+
+function write(account: string, pending: Outbox) {
+  try {
+    localStorage.setItem(`${KEY}.${account}`, JSON.stringify(pending))
+    volatile.delete(account)
+  } catch {
+    volatile.set(account, pending)
+  }
+}
+
+// The original queue predates account-specific storage. Attach it to the cached
+// profile before the app loads a possibly different signed-in account.
+const previousAccount = cachedAccountId()
+let activeAccount = previousAccount
+export const setOutboxAccount = (account: string | null) => { activeAccount = account }
+if (previousAccount) {
+  try {
+    const legacy = localStorage.getItem(KEY)
+    const scoped = `${KEY}.${previousAccount}`
+    if (legacy && !localStorage.getItem(scoped)) {
+      localStorage.setItem(scoped, legacy)
+      localStorage.removeItem(KEY)
+    }
+  } catch {
+    // Preserve the original if the browser cannot persist the copy.
+  }
+}
 
 export function localProgress(bookId: string): Progress | null {
   try {
@@ -48,51 +86,82 @@ export function localProgress(bookId: string): Progress | null {
   }
 }
 
-export function queueProgress(bookId: string, p: Progress) {
-  localStorage.setItem(`tmo.pos.${bookId}`, JSON.stringify(p))
-  const o = read()
-  o.progress[bookId] = p
-  write(o)
+export function queueProgress(bookId: string, p: Progress, account = activeAccount) {
+  try { localStorage.setItem(`tmo.pos.${bookId}`, JSON.stringify(p)) } catch {}
+  if (!account) return
+  const pending = read(account)
+  pending.progress[bookId] = p
+  write(account, pending)
 }
 
-export function queueSession(s: SessionRecord) {
-  const o = read()
-  o.sessions.push(s)
-  write(o)
+export function queueSession(s: SessionRecord, account = activeAccount) {
+  if (!account) return
+  const pending = read(account)
+  pending.sessions.push(s)
+  write(account, pending)
 }
 
 let flushing = false
+let flushAgain = false
 const xpListeners = new Set<(xp: number) => void>()
 export const onXp = (fn: (xp: number) => void) => (xpListeners.add(fn), () => void xpListeners.delete(fn))
 
-export async function flushOutbox(keepalive = false): Promise<void> {
-  if (flushing) return
-  flushing = true
-  try {
-    const o = read()
-    // Sent side by side, not one after another: when the page is closing only requests already started survive.
-    const sendSessions = async () => {
-      if (!o.sessions.length) return
-      const { xp } = await api<{ xp: number }>('/sessions', { method: 'POST', json: { sessions: o.sessions }, keepalive })
-      const sent = new Set(o.sessions.map((s) => s.id))
-      const now = read()
-      write({ ...now, sessions: now.sessions.filter((s) => !sent.has(s.id)) })
-      xpListeners.forEach((fn) => fn(xp))
-    }
-    const sendProgress = async ([bookId, p]: [string, Progress]) => {
-      await api(`/books/${bookId}/progress`, { method: 'PUT', json: p, keepalive }).catch((err) => {
-        if (err.status !== 404) throw err // a deleted book has nothing left to sync
-      })
-      const now = read()
-      if (now.progress[bookId]?.updatedAt === p.updatedAt) {
-        delete now.progress[bookId]
-        write(now)
+async function syncAccount(account: string, keepalive: boolean) {
+  const { sessions, progress } = read(account)
+  const sent = new Set<string>()
+  const headers = { 'x-tmo-account': account }
+  const sendSessions = async () => {
+    let xp: number | undefined
+    const limit = keepalive ? Math.min(sessions.length, SESSION_BATCH_SIZE) : sessions.length
+    for (let i = 0; i < limit; i += SESSION_BATCH_SIZE) {
+      const batch = sessions.slice(i, Math.min(i + SESSION_BATCH_SIZE, limit))
+      try {
+        xp = (await api<{ xp: number }>('/sessions', { method: 'POST', json: { sessions: batch }, headers, keepalive })).xp
+        for (const session of batch) sent.add(session.id)
+      } catch {
+        break
       }
     }
-    const results = await Promise.allSettled([sendSessions(), ...Object.entries(o.progress).map(sendProgress)])
-    if (results.some((r) => r.status === 'rejected')) throw new Error('retry later')
-  } catch {
-    // Still offline or signed out: the outbox keeps everything for the next attempt.
+    return xp
+  }
+  const sendProgress = async ([id, position]: [string, Progress]) => {
+    try {
+      await api(`/books/${id}/progress`, { method: 'PUT', json: position, headers, keepalive })
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.status !== 404) return null
+    }
+    return [id, position] as const
+  }
+  const [xp, positions] = await Promise.all([sendSessions(), Promise.all(Object.entries(progress).map(sendProgress))])
+  if (sent.size || positions.some(Boolean)) {
+    const pending = read(account)
+    pending.sessions = pending.sessions.filter((session) => !sent.has(session.id))
+    for (const position of positions) {
+      if (!position) continue
+      const [id, sentPosition] = position
+      const latest = pending.progress[id]
+      if (latest && latest.updatedAt === sentPosition.updatedAt && latest.chapter === sentPosition.chapter &&
+        latest.paragraph === sentPosition.paragraph && latest.positionChars === sentPosition.positionChars &&
+        latest.finishedAt === sentPosition.finishedAt) delete pending.progress[id]
+    }
+    write(account, pending)
+  }
+  if (xp !== undefined && activeAccount === account) xpListeners.forEach((fn) => fn(xp))
+}
+
+export async function flushOutbox(keepalive = false): Promise<void> {
+  if (flushing) {
+    flushAgain ||= !keepalive
+    return
+  }
+  flushing = true
+  try {
+    flushAgain = false
+    if (activeAccount) await syncAccount(activeAccount, keepalive)
+    while (flushAgain) {
+      flushAgain = false
+      if (activeAccount) await syncAccount(activeAccount, false)
+    }
   } finally {
     flushing = false
   }

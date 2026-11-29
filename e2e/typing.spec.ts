@@ -55,6 +55,7 @@ test('the API keeps each person’s books private until shared', async ({ reques
   const created = await request.post('/api/books', { multipart: form })
   expect(created.status()).toBe(201)
   const book = await created.json()
+  expect((await request.get(`/api/books/${book.id}/content`)).headers()['cache-control']).toContain('no-store')
 
   const stranger = { 'x-dev-user': 'stranger@localhost' }
   expect((await request.get(`/api/books/${book.id}`, { headers: stranger })).status()).toBe(404)

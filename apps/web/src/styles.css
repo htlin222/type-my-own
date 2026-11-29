@@ -974,14 +974,17 @@ button.gutter:hover {
   background: var(--accent);
   pointer-events: none;
   border-radius: 1px;
+  visibility: hidden;
 }
 .caret.smooth {
   transition: transform 80ms ease-out;
 }
 .caret.block {
+  width: var(--caret-width, 2px);
   opacity: 0.3;
 }
 .caret.underline {
+  width: var(--caret-width, 2px);
   clip-path: inset(calc(100% - 3px) 0 0 0);
 }
 .caret.idle {
@@ -994,6 +997,9 @@ button.gutter:hover {
 }
 .capture {
   position: absolute;
+  left: 0;
+  top: 0;
+  height: 24px;
   width: 2px;
   padding: 0;
   border: 0;

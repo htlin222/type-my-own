@@ -74,7 +74,7 @@ export function SettingsPage() {
 
       <section className="stack">
         <h2>{t('Your data')}</h2>
-        <p>{t('Everything lives in your own Cloudflare account: text and files in R2, the rest in D1. Nothing is sent anywhere else.')}</p>
+        <p>{t('Book text and files are stored in R2, and account data in D1. Workers AI may process short excerpts. Vocabulary lookup may send the selected word to a public dictionary.')}</p>
         <div className="row">
           <a className="btn" href="/api/export">
             {t('Download everything as JSON')}

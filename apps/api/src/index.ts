@@ -8,6 +8,7 @@ import {
   KNOWN_AFTER_DAYS,
   lookupable,
   schedule,
+  SESSION_BATCH_SIZE,
   cleanParagraph,
   countChars,
   parseTxt,
@@ -92,6 +93,8 @@ app.use('/api/*', async (c, next) => {
       .run()
     user = (await c.env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(email).first<UserRow>())!
   }
+  const expectedAccount = c.req.header('x-tmo-account')
+  if (expectedAccount && expectedAccount !== user.id) return c.json({ error: 'This sync belongs to a different account.' }, 409)
   c.set('user', user)
   await next()
 })
@@ -302,7 +305,7 @@ app.get('/api/books/:id/content', async (c) => {
   const book = await getBook(c, c.req.param('id'))
   const obj = await c.env.BUCKET.get(`books/${book.id}/content.json`)
   if (!obj) throw new HttpError(404, 'The text of this book is missing from storage.')
-  return new Response(obj.body, { headers: { 'content-type': 'application/json', 'cache-control': 'private, max-age=31536000, immutable' } })
+  return new Response(obj.body, { headers: { 'content-type': 'application/json', 'cache-control': 'private, no-store' } })
 })
 
 app.get('/api/books/:id/original', async (c) => {
@@ -517,12 +520,19 @@ app.post('/api/import/wikipedia', async (c) => {
 
 app.post('/api/sessions', async (c) => {
   const u = c.get('user')
-  const { sessions } = await c.req.json<{ sessions: SessionRecord[] }>()
+  const body = await c.req.json<{ sessions?: SessionRecord[] }>().catch(() => null)
+  const sessions = body?.sessions
+  if (!Array.isArray(sessions) || sessions.length > SESSION_BATCH_SIZE) {
+    throw new HttpError(400, 'Send up to 100 typing sessions at a time.')
+  }
   let gained = 0
-  for (const s of (sessions ?? []).slice(0, 100)) {
-    const chars = Math.max(0, Math.floor(s.chars))
-    const keystrokes = Math.max(chars, Math.floor(s.keystrokes))
-    const errors = Math.min(keystrokes, Math.max(0, Math.floor(s.errors)))
+  for (const s of sessions) {
+    if (!s || typeof s.id !== 'string' || typeof s.bookId !== 'string' || typeof s.day !== 'string') continue
+    if (![s.chars, s.keystrokes, s.errors].every(Number.isSafeInteger)) continue
+    if (![s.durationMs, s.startedAt].every((value) => Number.isFinite(value) && Number.isSafeInteger(Math.floor(value)))) continue
+    const chars = Math.max(0, s.chars)
+    const keystrokes = Math.max(chars, s.keystrokes)
+    const errors = Math.min(keystrokes, Math.max(0, s.errors))
     const ms = Math.max(0, Math.floor(s.durationMs))
     if (!chars || !/^[\w-]{8,64}$/.test(s.id) || !/^\d{4}-\d{2}-\d{2}$/.test(s.day)) continue
     const speed = wpm(chars, ms)
@@ -537,14 +547,15 @@ app.post('/api/sessions', async (c) => {
     if (!res.meta.changes) continue
     gained += xp
     const grams = Object.entries(s.ngrams ?? {})
-      .filter(([g, v]) => /^[a-z]{2,3}$/.test(g) && Array.isArray(v))
+      .filter(([g, v]) => /^[a-z]{2,3}$/.test(g) && Array.isArray(v) && v.length === 3 &&
+        v.every((n) => Number.isSafeInteger(n) && n >= 0) && v[1] <= v[0])
       .slice(0, 600)
     const upsert = c.env.DB.prepare(
       `INSERT INTO ngrams (user_id, gram, count, errors, ms) VALUES (?1, ?2, ?3, ?4, ?5)
        ON CONFLICT (user_id, gram) DO UPDATE SET count = count + ?3, errors = errors + ?4, ms = ms + ?5`,
     )
     for (let i = 0; i < grams.length; i += 50) {
-      await c.env.DB.batch(grams.slice(i, i + 50).map(([g, v]) => upsert.bind(u.id, g, v[0] | 0, v[1] | 0, v[2] | 0)))
+      await c.env.DB.batch(grams.slice(i, i + 50).map(([g, v]) => upsert.bind(u.id, g, ...v)))
     }
   }
   if (gained) await c.env.DB.prepare('UPDATE users SET xp = xp + ? WHERE id = ?').bind(gained, u.id).run()

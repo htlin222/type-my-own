@@ -15,13 +15,16 @@ export function cjkRatio(text: string): number {
 }
 
 const LIGATURES: Record<string, string> = { ﬀ: 'ff', ﬁ: 'fi', ﬂ: 'fl', ﬃ: 'ffi', ﬄ: 'ffl', ﬅ: 'st', ﬆ: 'st' }
+const INVISIBLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F­​-‍⁠﻿]/g
+const NEEDS_CLEANUP = /^ | $| {2}|[^\S ]|[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F­​-‍⁠﻿ﬀ-ﬆ]/
 
 /** Applied once at import: the stored text is what the typist sees. */
 export function cleanParagraph(raw: string): string {
-  return raw
-    .normalize('NFC')
+  const normalized = raw.normalize('NFC')
+  if (!NEEDS_CLEANUP.test(normalized)) return normalized
+  return normalized
     // Control characters, soft hyphens and zero-width marks: invisible, untypeable, and unwanted in storage.
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F­​-‍⁠﻿]/g, '')
+    .replace(INVISIBLE, '')
     .replace(/[ﬀ-ﬆ]/g, (m) => LIGATURES[m] ?? m)
     .replace(/[\s  -   ]+/g, ' ')
     .replace(/^[ 　]+|[ 　]+$/g, '')
@@ -202,7 +205,13 @@ export function splitLong(p: string, max = CONTENT_LIMITS.splitAt): string[] {
 export function normalizeContent(content: BookContent): BookContent {
   const chapters: Chapter[] = []
   for (const ch of content.chapters.slice(0, CONTENT_LIMITS.chapters)) {
-    const paragraphs = ch.paragraphs.flatMap((p) => splitLong(cleanParagraph(p))).filter(Boolean)
+    const paragraphs: string[] = []
+    for (const raw of ch.paragraphs) {
+      const text = cleanParagraph(raw)
+      if (!text) continue
+      if (text.length <= CONTENT_LIMITS.splitAt) paragraphs.push(text)
+      else for (const part of splitLong(text)) if (part) paragraphs.push(part)
+    }
     if (paragraphs.length) chapters.push({ title: cleanParagraph(ch.title).slice(0, CONTENT_LIMITS.titleChars) || `Section ${chapters.length + 1}`, paragraphs })
   }
   return { chapters }

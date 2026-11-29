@@ -1,7 +1,6 @@
 import {
   accuracy,
   charMatches,
-  charsBefore,
   cleanWord,
   countChars,
   levelFor,
@@ -22,7 +21,7 @@ import { ClozeTest } from '../components/ClozeTest'
 import { NotesPanel } from '../components/NotesPanel'
 import { WordCard } from '../components/WordCard'
 import { Appearance, SoundSettings, TypingSettings } from '../components/SettingsSections'
-import { api } from '../lib/api'
+import { api, ApiError } from '../lib/api'
 import { useFormats, useT } from '../lib/i18n'
 import { announce } from '../lib/live'
 import { useMe } from '../lib/me'
@@ -34,6 +33,19 @@ type Pos = { chapter: number; paragraph: number }
 const newSession = () => ({ id: crypto.randomUUID(), startedAt: 0, ms: 0, chars: 0, keystrokes: 0, errors: 0, ngrams: {} as NgramMap })
 const IDLE_MS = 5000
 const fmtTime = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`
+
+function indexCharacters(content: BookContent) {
+  let total = 0
+  return content.chapters.map(({ paragraphs }) => {
+    const offsets = new Uint32Array(paragraphs.length + 1)
+    for (let i = 0; i < paragraphs.length; i++) {
+      offsets[i] = total
+      total += paragraphs[i]!.length
+    }
+    offsets[paragraphs.length] = total
+    return offsets
+  })
+}
 
 /** The sentence of a paragraph that contains the character at `start`. */
 function sentenceAt(text: string, start: number): string {
@@ -99,13 +111,13 @@ export function Reader({ id }: { id: string }) {
   const drill = useMemo(() => (id === 'drill' ? readDrill() : null), [id])
   const isDrill = id === 'drill'
   const [visit, setVisit] = useState({ chars: 0, keystrokes: 0, errors: 0, ms: 0 })
-  const [caret, setCaret] = useState({ x: 0, y: 0, h: 0, w: 0, ready: false })
-
   const inputRef = useRef<HTMLTextAreaElement>(null)
-  const pageRef = useRef<HTMLDivElement>(null)
+  const pageRef = useRef<HTMLElement>(null)
+  const caretRef = useRef<HTMLDivElement>(null)
   const markRef = useRef<HTMLSpanElement>(null)
   const nextRef = useRef<HTMLSpanElement>(null)
-  const sess = useRef(newSession())
+  const sess = useRef<ReturnType<typeof newSession>>(null!)
+  sess.current ??= newSession()
   const tally = useRef({ chars: 0, keystrokes: 0, errors: 0, ms: 0 })
   const lastKey = useRef(0)
   const watermark = useRef(0)
@@ -117,6 +129,7 @@ export function Reader({ id }: { id: string }) {
   if (baseXp.current === null && me) baseXp.current = me.xp
 
   const chapter = content?.chapters[pos.chapter]
+  const offsets = useMemo(() => content ? indexCharacters(content) : [], [content])
   const target = useMemo(() => (chapter ? prepareParagraph(chapter.paragraphs[pos.paragraph] ?? '', s.forgiving) : ''), [chapter, pos.paragraph, s.forgiving])
 
   // ── Loading ────────────────────────────────────────────────────────────────
@@ -129,7 +142,11 @@ export function Reader({ id }: { id: string }) {
       setContent(c)
       return
     }
-    Promise.all([api<BookMeta>(`/books/${id}`).catch((e) => (book ? book : Promise.reject(e))), loadContent(id)])
+    const metadata = api<BookMeta>(`/books/${id}`).catch((err) => {
+      if (book && err instanceof ApiError && err.status === 0) return book
+      throw err
+    })
+    Promise.all([metadata, loadContent(id)])
       .then(([b, c]) => {
         if (!alive) return
         const local = localProgress(id)
@@ -150,20 +167,20 @@ export function Reader({ id }: { id: string }) {
   const flushSession = useCallback(() => {
     const x = sess.current
     if (x.chars > 0) {
-      queueSession({ id: x.id, bookId: drill?.sourceBookId ?? id, startedAt: x.startedAt, durationMs: x.ms, chars: x.chars, keystrokes: x.keystrokes, errors: x.errors, day: localDay(new Date(x.startedAt)), ngrams: x.ngrams })
+      queueSession({ id: x.id, bookId: drill?.sourceBookId ?? id, startedAt: x.startedAt, durationMs: x.ms, chars: x.chars, keystrokes: x.keystrokes, errors: x.errors, day: localDay(new Date(x.startedAt)), ngrams: x.ngrams }, me?.id)
       flushSoon(300)
     }
     sess.current = newSession()
     lastKey.current = 0
-  }, [id, drill])
+  }, [id, drill, me?.id])
 
   const saveProgress = useCallback(
     (p: Pos, done = false) => {
-      if (!content || isDrill) return
-      queueProgress(id, { ...p, positionChars: charsBefore(content, p.chapter, p.paragraph), updatedAt: Date.now(), finishedAt: done ? Date.now() : null })
+      if (!offsets[p.chapter] || isDrill) return
+      queueProgress(id, { ...p, positionChars: offsets[p.chapter]![p.paragraph]!, updatedAt: Date.now(), finishedAt: done ? Date.now() : null }, me?.id)
       flushSoon(done ? 300 : 4000)
     },
-    [content, id, isDrill],
+    [offsets, id, isDrill, me?.id],
   )
 
   useEffect(() => {
@@ -340,31 +357,46 @@ export function Reader({ id }: { id: string }) {
   }, [content, panel, finished, pos.chapter])
 
   // ── Caret and typewriter scrolling ─────────────────────────────────────────
-  useLayoutEffect(() => {
+  const placeCaret = useCallback(() => {
     const mark = markRef.current
     const page = pageRef.current
-    if (!mark || !page) return
-    const place = () => {
-      const m = mark.getBoundingClientRect()
-      const p = page.getBoundingClientRect()
-      const n = nextRef.current?.getBoundingClientRect()
-      setCaret({ x: m.left - p.left, y: m.top - p.top, h: m.height, w: n && n.width > 0 && n.top === m.top ? n.width : m.height * 0.45, ready: true })
-      if (Math.abs(m.top - lastCaretTop.current) > 2) {
-        const first = lastCaretTop.current < 0
-        lastCaretTop.current = m.top
-        const off = m.top - window.innerHeight * 0.38
-        if (first || Math.abs(off) > m.height * 0.9) {
-          const calm = first || matchMedia('(prefers-reduced-motion: reduce)').matches
-          window.scrollBy({ top: off, behavior: calm ? 'auto' : 'smooth' })
-          lastCaretTop.current = m.top - off
-        }
+    const caret = caretRef.current
+    const input = inputRef.current
+    if (!mark || !page || !caret || !input) return
+    const m = mark.getBoundingClientRect()
+    const p = page.getBoundingClientRect()
+    const n = nextRef.current?.getBoundingClientRect()
+    const x = `${m.left - p.left}px`
+    const y = `${m.top - p.top}px`
+    caret.style.transform = `translate(${x}, ${y})`
+    caret.style.height = `${m.height}px`
+    caret.style.setProperty('--caret-width', `${n && n.width > 0 && n.top === m.top ? n.width : m.height * 0.45}px`)
+    caret.style.visibility = 'visible'
+    input.style.left = x
+    input.style.top = y
+    input.style.height = `${m.height || 24}px`
+    if (Math.abs(m.top - lastCaretTop.current) > 2) {
+      const first = lastCaretTop.current < 0
+      lastCaretTop.current = m.top
+      const off = m.top - window.innerHeight * 0.38
+      if (first || Math.abs(off) > m.height * 0.9) {
+        const calm = first || matchMedia('(prefers-reduced-motion: reduce)').matches
+        window.scrollBy({ top: off, behavior: calm ? 'auto' : 'smooth' })
+        lastCaretTop.current = m.top - off
       }
     }
-    place()
-    document.fonts?.ready.then(place)
-    window.addEventListener('resize', place)
-    return () => window.removeEventListener('resize', place)
-  }, [typed, composing, pos, content, s.font, s.fontSize, s.lineWidth, zen, finished])
+  }, [])
+  // Measure before paint without a second React render for the caret.
+  // https://react.dev/reference/react/useLayoutEffect#measuring-layout-before-the-browser-repaints-the-screen
+  useLayoutEffect(placeCaret, [placeCaret, typed, composing, pos, content, s.font, s.fontSize, s.lineWidth, zen, finished])
+  useEffect(() => {
+    window.addEventListener('resize', placeCaret)
+    document.fonts?.addEventListener('loadingdone', placeCaret)
+    return () => {
+      window.removeEventListener('resize', placeCaret)
+      document.fonts?.removeEventListener('loadingdone', placeCaret)
+    }
+  }, [placeCaret])
 
   // ── Highlights ─────────────────────────────────────────────────────────────
   const onMouseUp = () => {
@@ -405,6 +437,38 @@ export function Reader({ id }: { id: string }) {
     inputRef.current?.focus({ preventScroll: true })
   }
 
+  const surrounding = useMemo(() => {
+    const before: React.ReactNode[] = []
+    const after: React.ReactNode[] = []
+    if (!chapter) return { before, after, folded: false }
+    const marksByParagraph = new Map<number, Highlight[]>()
+    for (const h of highlights) {
+      if (h.chapter !== pos.chapter) continue
+      const marks = marksByParagraph.get(h.paragraph) ?? []
+      marks.push(h)
+      marksByParagraph.set(h.paragraph, marks)
+    }
+    const from = Math.max(0, pos.paragraph - 30)
+    const to = Math.min(chapter.paragraphs.length, pos.paragraph + 50)
+    for (let i = from; i < to; i++) {
+      if (i === pos.paragraph) continue
+      const previous = i < pos.paragraph
+      const rows = previous ? before : after
+      const text = prepareParagraph(chapter.paragraphs[i]!, s.forgiving)
+      rows.push(
+        <p key={i} className={previous ? 'done' : 'todo'}>
+          <button className="gutter" onClick={() => goTo({ chapter: pos.chapter, paragraph: i })} title={t('Type from here')} aria-label={t('Type from paragraph {number}', { number: formats.number(i + 1) })}>
+            {i + 1}
+          </button>
+          <span data-p={i}>
+            <Marked text={text} marks={marksByParagraph.get(i) ?? []} onPick={() => setPanel('notes')} />
+          </span>
+        </p>,
+      )
+    }
+    return { before, after, folded: from > 0 }
+  }, [chapter, pos, highlights, s.forgiving, goTo, t, formats])
+
   // ── Render ─────────────────────────────────────────────────────────────────
   if (error && !content) {
     return (
@@ -422,7 +486,7 @@ export function Reader({ id }: { id: string }) {
   const acc = accuracy(visit.keystrokes, visit.errors)
   const speed = wpm(visit.chars, visit.ms)
   const total = book.charCount || 1
-  const done = finished ? total : charsBefore(content, pos.chapter, pos.paragraph) + Math.min(typed.length, target.length)
+  const done = finished ? total : offsets[pos.chapter]![pos.paragraph]! + Math.min(typed.length, target.length)
   const pct = Math.min(100, (done / total) * 100)
   const xp = (baseXp.current ?? 0) + xpFor(visit.chars, acc)
   const widgets: Record<Widget, [string, string]> = {
@@ -450,9 +514,6 @@ export function Reader({ id }: { id: string }) {
     if (last && last.ok === ok) last.text += target[i]
     else runs.push({ ok, text: target[i]! })
   }
-  const from = Math.max(0, pos.paragraph - 30)
-  const to = Math.min(chapter.paragraphs.length, pos.paragraph + 50)
-  const marksFor = (p: number) => highlights.filter((h) => h.chapter === pos.chapter && h.paragraph === p)
 
   return (
     <div className={`reader${zen ? ' zen' : ''}`} style={{ '--read-font': `var(--font-${s.font})`, '--read-size': `${s.fontSize}px`, '--read-width': `${s.lineWidth}ch` } as React.CSSProperties}>
@@ -505,50 +566,26 @@ export function Reader({ id }: { id: string }) {
       ) : (
         <main className="page" ref={pageRef} onMouseUp={onMouseUp} lang={book.language || undefined}>
           <h2 className="chapter-title">{chapter.title}</h2>
-          {from > 0 && <p className="quiet elided">{t('Earlier paragraphs are folded away.')}</p>}
-          {chapter.paragraphs.slice(from, to).map((raw, k) => {
-            const i = from + k
-            if (i !== pos.paragraph) {
-              return (
-                <p key={i} className={i < pos.paragraph ? 'done' : 'todo'}>
-                  <button className="gutter" onClick={() => goTo({ chapter: pos.chapter, paragraph: i })} title={t('Type from here')} aria-label={t('Type from paragraph {number}', { number: formats.number(i + 1) })}>
-                    {i + 1}
-                  </button>
-                  <span data-p={i}>
-                    <Marked text={prepareParagraph(raw, s.forgiving)} marks={marksFor(i)} onPick={() => setPanel('notes')} />
-                  </span>
-                </p>
-              )
-            }
-            return (
-              <p key={i} className="active" data-testid="active">
-                <span className="gutter here" aria-hidden>
-                  {i + 1}
-                </span>
-                {runs.map((r, n) => (
-                  <span key={n} className={r.ok ? 'ok' : 'bad'}>
-                    {r.text}
-                  </span>
-                ))}
-                {composing && <span className="composing">{composing}</span>}
-                <span ref={markRef} className="mark">
-                  {'⁠'}
-                </span>
-                <span ref={nextRef} className="rest" data-testid="rest">
-                  {target[typed.length] ?? ''}
-                </span>
-                <span className="rest">{target.slice(typed.length + 1)}</span>
-              </p>
-            )
-          })}
+          {surrounding.folded && <p className="quiet elided">{t('Earlier paragraphs are folded away.')}</p>}
+          {surrounding.before}
+          <p className="active" data-testid="active">
+            <span className="gutter here" aria-hidden>{pos.paragraph + 1}</span>
+            {runs.map((r, n) => (
+              <span key={n} className={r.ok ? 'ok' : 'bad'}>{r.text}</span>
+            ))}
+            {composing && <span className="composing">{composing}</span>}
+            <span ref={markRef} className="mark">{'⁠'}</span>
+            <span ref={nextRef} className="rest" data-testid="rest">{target[typed.length] ?? ''}</span>
+            <span className="rest">{target.slice(typed.length + 1)}</span>
+          </p>
+          {surrounding.after}
           <div
+            ref={caretRef}
             className={`caret ${s.caret}${s.smoothCaret ? ' smooth' : ''}${focused ? '' : ' idle'}`}
-            style={{ transform: `translate(${caret.x}px, ${caret.y}px)`, height: caret.h, width: s.caret === 'line' ? undefined : caret.w, visibility: caret.ready ? 'visible' : 'hidden' }}
           />
           <textarea
             ref={inputRef}
             className="capture"
-            style={{ left: caret.x, top: caret.y, height: caret.h || 24 }}
             aria-label={t('Type the highlighted paragraph')}
             autoCapitalize="off"
             autoCorrect="off"
@@ -623,7 +660,7 @@ export function Reader({ id }: { id: string }) {
                     }}
                   >
                     <span>{ch.title}</span>
-                    <small>{formats.compact(ch.paragraphs.reduce((n, p) => n + p.length, 0))}</small>
+                    <small>{formats.compact(offsets[i]![ch.paragraphs.length]! - offsets[i]![0]!)}</small>
                   </button>
                 </li>
               ))}

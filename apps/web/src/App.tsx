@@ -29,8 +29,7 @@ export function App() {
   const t = useT()
 
   useEffect(() => {
-    load()
-    flushOutbox()
+    void load().then(() => flushOutbox())
   }, [load])
 
   useEffect(() => {
