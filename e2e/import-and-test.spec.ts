@@ -111,6 +111,41 @@ test('pasted text remains available to retry after a failed upload', async ({ pa
   await expect(page.getByLabel(/^Text|內文/)).toHaveValue('')
 })
 
+test('Gutenberg book links resolve without waiting for the title catalog', async ({ page }) => {
+  await page.goto('/add')
+  await page.getByRole('tab', { name: /Project Gutenberg|古騰堡計畫/ }).click()
+  const search = page.getByRole('searchbox', { name: /Search Project Gutenberg|搜尋古騰堡計畫/ })
+  await search.fill('https://www.gutenberg.org/ebooks/11')
+  await search.press('Enter')
+  await expect(page.locator('.hits li')).toHaveCount(1)
+  await expect(page.locator('.hits li')).toContainText("Alice's Adventures in Wonderland")
+})
+
+test('opening a shared book adds it to the visitor shelf while it is shared', async ({ request, browser }) => {
+  const title = `Shared catalog ${Date.now()}`
+  const uploaded = await request.post('/api/books', {
+    multipart: { meta: JSON.stringify({ title, source: 'paste' }), content: JSON.stringify({ chapters: [{ title, paragraphs: ['A shared typing paragraph.'] }] }) },
+  })
+  expect(uploaded.status()).toBe(201)
+  const { id } = await uploaded.json()
+  const visitor = await browser.newContext({ baseURL: 'http://127.0.0.1:5173', extraHTTPHeaders: { 'x-dev-user': 'shared-shelf-check@localhost' } })
+  try {
+    expect((await request.patch(`/api/books/${id}`, { data: { shared: true } })).ok()).toBeTruthy()
+    const page = await visitor.newPage()
+    await page.goto('/add')
+    await page.getByRole('tab', { name: /Shared shelf|共享書架/ }).click()
+    await page.getByRole('link', { name: new RegExp(title) }).click()
+    await expect(page.getByTestId('active')).toContainText('A shared typing paragraph.')
+    const onShelf = async () => (await (await visitor.request.get('/api/books')).json()).some((book: { id: string }) => book.id === id)
+    await expect.poll(onShelf).toBe(true)
+    expect((await request.patch(`/api/books/${id}`, { data: { shared: false } })).ok()).toBeTruthy()
+    await expect.poll(onShelf).toBe(false)
+  } finally {
+    await visitor.close()
+    await request.delete(`/api/books/${id}`)
+  }
+})
+
 test('a word test is cut from the pages being typed and marked', async ({ page }) => {
   await page.goto('/add')
   await page.getByRole('tab', { name: /Pasted text|貼上文字/ }).click()

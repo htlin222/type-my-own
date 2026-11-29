@@ -134,6 +134,7 @@ export function Reader({ id }: { id: string }) {
         if (!alive) return
         const local = localProgress(id)
         const p = local && local.updatedAt > (b.progress?.updatedAt ?? 0) ? local : b.progress
+        if (b.shared && !b.mine && !p) void api(`/books/${id}/shelf`, { method: 'POST' }).catch(() => {})
         const ch = Math.min(p?.chapter ?? 0, c.chapters.length - 1)
         setBook(b)
         setContent(c)

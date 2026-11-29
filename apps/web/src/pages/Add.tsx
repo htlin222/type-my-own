@@ -223,38 +223,50 @@ function Paste({ run }: { run: Run }) {
 
 function useSearch<T>(path: (q: string) => string, deps: unknown[]) {
   const [q, setQ] = useState('')
-  const [results, setResults] = useState<T[] | null>(null)
+  const [results, setResults] = useState<T | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const active = useRef<AbortController | null>(null)
   const search = (e?: React.FormEvent) => {
     e?.preventDefault()
+    active.current?.abort()
+    const request = new AbortController()
+    active.current = request
     setBusy(true)
-    api<T[]>(path(q))
-      .then((r) => (setResults(r), setError('')))
-      .catch((err) => setError(err.message))
-      .finally(() => setBusy(false))
+    setError('')
+    setResults(null)
+    api<T>(path(q), { signal: request.signal })
+      .then((r) => { if (!request.signal.aborted) setResults(r) })
+      .catch((err) => { if (!request.signal.aborted) setError(err.message) })
+      .finally(() => { if (!request.signal.aborted) setBusy(false) })
   }
-  useEffect(() => setResults(null), deps) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setResults(null)
+    setError('')
+    setBusy(false)
+    return () => active.current?.abort()
+  }, deps) // eslint-disable-line react-hooks/exhaustive-deps
   return { q, setQ, results, error, busy, search }
 }
 
 function Gutenberg({ run }: { run: Run }) {
   const t = useT()
   type Hit = { id: number; title: string; author: string; language: string; genre: string; downloads: number }
-  const s = useSearch<Hit>((q) => `/catalog/gutenberg?q=${encodeURIComponent(q)}`, [])
+  const s = useSearch<{ results: Hit[]; featured: boolean }>((q) => `/catalog/gutenberg?details=1&q=${encodeURIComponent(q)}`, [])
   useEffect(() => s.search(), []) // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <section>
       <form className="search" onSubmit={s.search}>
-        <input type="search" value={s.q} onChange={(e) => s.setQ(e.target.value)} placeholder={t('Title or author')} aria-label={t('Search Project Gutenberg')} />
+        <input type="search" value={s.q} onChange={(e) => s.setQ(e.target.value)} placeholder={t('Title, author, book link, or ID')} aria-label={t('Search Project Gutenberg')} />
         <button className="btn">{t('Search')}</button>
       </form>
-      <p className="quiet">{t('More than 70,000 public-domain books. Leave the box empty to see the most downloaded.')}</p>
+      <p className="quiet">{t('Search the catalog or enter a Project Gutenberg book link or ID.')}</p>
       {s.error && <p className="notice">{t(s.error)}</p>}
       {s.busy && <p className="quiet">{t('Searching')}</p>}
-      {s.results && !s.results.length && <p>{t('No books match that search.')}</p>}
+      {s.results?.featured && <p className="quiet" role="status">{t('The full catalog is temporarily unavailable. Search featured books below or enter a book link or ID.')}</p>}
+      {s.results && !s.results.results.length && <p>{t('No books match that search.')}</p>}
       <ul className="hits">
-        {s.results?.map((h) => (
+        {s.results?.results.map((h) => (
           <li key={h.id}>
             <div>
               <strong>{h.title}</strong>
@@ -276,7 +288,7 @@ function Wikipedia({ run }: { run: Run }) {
   const locale = useSettings((s) => s.locale)
   const [lang, setLang] = useState(locale === 'zh-TW' ? 'zh' : 'en')
   type Hit = { title: string; snippet: string; words: number }
-  const s = useSearch<Hit>((q) => `/catalog/wikipedia?lang=${lang}&q=${encodeURIComponent(q)}`, [lang])
+  const s = useSearch<Hit[]>((q) => `/catalog/wikipedia?lang=${lang}&q=${encodeURIComponent(q)}`, [lang])
   return (
     <section>
       <form className="search" onSubmit={s.search}>

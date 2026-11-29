@@ -124,7 +124,7 @@ const BOOK_SELECT = `
   SELECT b.*, u.name AS owner_name,
     p.chapter AS p_chapter, p.paragraph AS p_paragraph, p.position_chars AS p_chars,
     p.updated_at AS p_updated, p.finished_at AS p_finished,
-    (SELECT COUNT(*) FROM progress x WHERE x.book_id = b.id) AS typists
+    (SELECT COUNT(*) FROM progress x WHERE x.book_id = b.id AND (x.position_chars > 0 OR x.finished_at IS NOT NULL)) AS typists
   FROM books b
   JOIN users u ON u.id = b.owner_id
   LEFT JOIN progress p ON p.book_id = b.id AND p.user_id = ?1`
@@ -250,7 +250,7 @@ async function saveBook(
 app.get('/api/books', async (c) => {
   const u = c.get('user')
   const shelf = c.req.query('shelf')
-  const where = shelf === 'shared' ? 'b.shared = 1' : '(b.owner_id = ?1 OR p.user_id IS NOT NULL)'
+  const where = shelf === 'shared' ? 'b.shared = 1' : '(b.owner_id = ?1 OR (b.shared = 1 AND p.user_id IS NOT NULL))'
   const order = shelf === 'shared' ? 'typists DESC, b.created_at DESC' : 'COALESCE(p.updated_at, b.created_at) DESC'
   const { results } = await c.env.DB.prepare(`${BOOK_SELECT} WHERE ${where} ORDER BY ${order} LIMIT 500`).bind(u.id).all()
   return c.json(results.map((r) => toMeta(r, u.id)))
@@ -287,6 +287,16 @@ app.post('/api/books', async (c) => {
 })
 
 app.get('/api/books/:id', async (c) => c.json(await getBook(c, c.req.param('id'))))
+
+app.post('/api/books/:id/shelf', async (c) => {
+  const book = await getBook(c, c.req.param('id'))
+  if (!book.mine) {
+    await c.env.DB.prepare('INSERT OR IGNORE INTO progress (user_id, book_id, updated_at) VALUES (?, ?, ?)')
+      .bind(c.get('user').id, book.id, Date.now())
+      .run()
+  }
+  return c.json({ ok: true })
+})
 
 app.get('/api/books/:id/content', async (c) => {
   const book = await getBook(c, c.req.param('id'))
@@ -365,9 +375,14 @@ app.put('/api/books/:id/progress', async (c) => {
 // ── Importing from the open web ──────────────────────────────────────────────
 
 async function upstream<T>(url: string, as: 'json' | 'text'): Promise<T> {
-  const res = await fetch(url, { headers: { 'user-agent': 'type-my-own (self-hosted typing practice)' } }).catch(() => null)
-  if (!res?.ok) throw new HttpError(502, `${new URL(url).hostname} did not answer. Try again in a moment.`)
-  return (as === 'json' ? res.json() : res.text()) as Promise<T>
+  try {
+    const res = await fetch(url, {
+      headers: { 'user-agent': 'TypeMyOwn/0.1 (https://github.com/htlin222/type-my-own)' },
+      signal: AbortSignal.timeout(as === 'json' ? 5000 : 15000),
+    })
+    if (res.ok) return await (as === 'json' ? res.json() : res.text()) as T
+  } catch {}
+  throw new HttpError(502, `${new URL(url).hostname} did not answer. Try again in a moment.`)
 }
 
 type Gutendex = {
@@ -382,39 +397,82 @@ type Gutendex = {
 }
 const flipName = (name: string) => name.split(', ').reverse().join(' ')
 
+const GUTENBERG_FEATURED = [
+  { id: 11, title: "Alice's Adventures in Wonderland", author: 'Lewis Carroll', language: 'en' },
+  { id: 1342, title: 'Pride and Prejudice', author: 'Jane Austen', language: 'en' },
+  { id: 84, title: 'Frankenstein', author: 'Mary Shelley', language: 'en' },
+  { id: 1661, title: 'The Adventures of Sherlock Holmes', author: 'Arthur Conan Doyle', language: 'en' },
+  { id: 98, title: 'A Tale of Two Cities', author: 'Charles Dickens', language: 'en' },
+  { id: 23950, title: '三國志演義', author: '羅貫中', language: 'zh' },
+  { id: 24264, title: '紅樓夢', author: '曹雪芹', language: 'zh' },
+]
+
+function gutenbergId(query: string) {
+  const number = /^(\d+)$/.exec(query)?.[1]
+    ?? /^https?:\/\/(?:www\.)?gutenberg\.org\/ebooks\/(\d+)\/?(?:[?#].*)?$/i.exec(query)?.[1]
+  const id = Number(number)
+  return Number.isSafeInteger(id) && id > 0 ? id : null
+}
+
 app.get('/api/catalog/gutenberg', async (c) => {
   const q = c.req.query('q')?.trim() ?? ''
   const lang = c.req.query('lang')?.match(/^[a-z]{2}$/)?.[0]
+  const reply = (results: { id: number; title: string; author: string; language: string; genre: string; downloads: number }[], featured = false) =>
+    c.req.query('details') === '1' ? c.json({ results, featured }) : c.json(results)
+  const id = gutenbergId(q)
+  if (id) {
+    const book = GUTENBERG_FEATURED.find((b) => b.id === id) ?? { id, title: `Project Gutenberg #${id}`, author: '', language: '' }
+    return reply([{ ...book, genre: '', downloads: 0 }])
+  }
   const url = `https://gutendex.com/books?${q ? `search=${encodeURIComponent(q)}&` : ''}${lang ? `languages=${lang}&` : ''}mime_type=text%2Fplain`
-  const data = await upstream<{ results: Gutendex[] }>(url, 'json')
-  return c.json(
-    data.results.slice(0, 30).map((b) => ({
+  try {
+    const data = await upstream<{ results: Gutendex[] }>(url, 'json')
+    return reply(data.results.slice(0, 30).map((b) => ({
       id: b.id,
       title: b.title,
       author: b.authors.map((a) => flipName(a.name)).join(', '),
       language: b.languages[0] ?? '',
       genre: (b.bookshelves[0] ?? b.subjects[0] ?? '').replace(/^Browsing: /, '').split(' -- ')[0],
       downloads: b.download_count,
-    })),
-  )
+    })))
+  } catch {
+    const terms = q.toLowerCase().split(/\s+/).filter(Boolean)
+    const books = GUTENBERG_FEATURED.filter((b) => (!lang || b.language === lang) && terms.every((word) => `${b.title} ${b.author}`.toLowerCase().includes(word)))
+    return reply(books.map((book) => ({ ...book, genre: '', downloads: 0 })), true)
+  }
 })
 
 app.post('/api/import/gutenberg', async (c) => {
-  const id = Math.floor(Number((await c.req.json<{ id: number }>()).id))
-  if (!(id > 0)) throw new HttpError(400, 'Pick a book from the search results first.')
-  const b = await upstream<Gutendex>(`https://gutendex.com/books/${id}`, 'json')
-  const textUrl = Object.entries(b.formats).find(([type, url]) => type.startsWith('text/plain') && !url.endsWith('.zip'))?.[1]
-  if (!textUrl) throw new HttpError(400, 'Project Gutenberg has no plain-text edition of this book.')
-  const content = parseTxt(await upstream<string>(textUrl, 'text'), b.title)
+  const id = gutenbergId(String((await c.req.json<{ id: number }>()).id))
+  if (!id) throw new HttpError(400, 'Pick a book from the search results first.')
+  const path = `/cache/epub/${id}/pg${id}.txt`
+  const digits = String(id)
+  const directory = [...(digits.slice(0, -1) || '0'), digits].join('/')
+  const mirror = `https://www.mirrorservice.org/sites/ftp.ibiblio.org/pub/docs/books/gutenberg/${directory}/${id}-0.txt`
+  const metadata = upstream<Gutendex>(`https://gutendex.com/books/${id}`, 'json').catch(() => undefined)
+  const text = await upstream<string>(mirror, 'text')
+    .catch(() => upstream<string>(`https://gutenberg.pglaf.org${path}`, 'text'))
+    .catch(async () => {
+      const catalog = await metadata
+      const textUrl = Object.entries(catalog?.formats ?? {}).find(([type, url]) => type.startsWith('text/plain') && !url.endsWith('.zip'))?.[1]
+      if (catalog && !textUrl) throw new HttpError(400, 'Project Gutenberg has no plain-text edition of this book.')
+      return upstream<string>(textUrl ?? `https://www.gutenberg.org${path}`, 'text')
+    })
+  const catalog = await metadata
+  const featured = GUTENBERG_FEATURED.find((book) => book.id === id)
+  const header = text.slice(0, 4096)
+  const title = catalog?.title || featured?.title || /^Title:[ \t]*([^\r\n]+)/im.exec(header)?.[1]?.trim() || `Project Gutenberg #${id}`
+  const author = catalog?.authors.map((a) => flipName(a.name)).join(', ') || featured?.author || /^Author:[ \t]*([^\r\n]+)/im.exec(header)?.[1]?.trim()
+  const content = parseTxt(text, title)
   const book = await saveBook(
     c,
     {
-      title: b.title,
-      author: b.authors.map((a) => flipName(a.name)).join(', '),
-      language: b.languages[0],
+      title,
+      author,
+      language: catalog?.languages[0] ?? featured?.language,
       source: 'gutenberg',
       sourceRef: String(id),
-      genre: (b.bookshelves[0] ?? b.subjects[0])?.replace(/^Browsing: /, '').split(' -- ')[0],
+      genre: (catalog?.bookshelves[0] ?? catalog?.subjects[0])?.replace(/^Browsing: /, '').split(' -- ')[0],
     },
     content,
   )
