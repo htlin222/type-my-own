@@ -84,9 +84,11 @@ Cloudflare Access. To set up a separate deployment in your own account:
 5. Add the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
    Scope the account token to Pages Write, D1 Write, and Individual Workers Editor for the API Worker.
 
-Open a pull request from `develope` into `main` to run typecheck, unit tests, the build, and browser
-tests. Merging into `main` reruns those checks, applies D1 migrations, deploys the API Worker and Pages
-site, and publishes a GitHub release. Releases start at `v0.1.0` and increment the patch version.
+Pushes to `develope` run typecheck, unit tests, the build, and browser tests. A successful push opens a
+pull request into `main` if there are new commits and no promotion PR is already open. Set
+`PROMOTION_PR_TOKEN` to a fine-grained GitHub token with Pull requests write access on this repository.
+The PR runs its own checks. Merging into `main` applies D1 migrations, deploys the API Worker and Pages
+site, and publishes a GitHub release after those checks pass. Releases start at `v0.1.0` and increment the patch version.
 To deploy by hand, run
 `npm run deploy -w @tmo/api && npm run build && npm run deploy -w @tmo/web -- --branch main`.
 
