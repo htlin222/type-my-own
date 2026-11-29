@@ -48,6 +48,12 @@ const ZH: Record<string, string> = {
   'The past year': '過去一年', 'Characters typed each day over the past year': '過去一年每天輸入的字元數', 'Speed by day': '每日速度', 'Speed on each day you typed': '每個打字日的速度',
   'Type on two different days to see a trend.': '在兩個不同的日子打字後，就能看到趨勢。', 'Letter combinations to practise': '需要練習的字母組合', Pairs: '雙字母', Triples: '三字母',
   'Keep typing: a combination needs to come up eight times before it is measured.': '繼續打：一個組合要出現八次才會開始計算。', 'Most often mistyped': '最常打錯', 'No mistakes recorded yet.': '還沒有錯誤紀錄。',
+  'Word test': '單字測驗', 'Complete the words': '完成單字', 'Back to typing': '回到打字', 'Check answers': '對答案', 'Another passage': '換一段',
+  'Type the missing letters. The first sentence is complete; after it, ten words have lost their second half.': '輸入缺少的字母。第一句是完整的；之後有十個字少了後半。',
+  'Writing a passage from these pages': '正在用這幾頁的內容出題', 'Missing letters of word': '缺字母的單字',
+  'These pages cannot make a test. It needs a few sentences of English text; try again further into the book.': '這幾頁無法出題。需要幾句英文內容，請往後打一些再試。',
+  'Rewritten from the pages you are typing by Workers AI. The gaps follow a fixed rule, so the answers are exact.': '由 Workers AI 根據你正在打的內容改寫。挖空依固定規則產生，所以答案是精確的。',
+  'Quoted directly from the pages you are typing.': '直接取自你正在打的內容。', 'Word tests': '單字測驗', taken: '次',
   Slowest: '最慢', of: '共', 'Time in each book': '每本書的時間',
 }
 

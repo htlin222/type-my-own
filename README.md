@@ -7,8 +7,9 @@ left off on any device, and keep every byte in your own Cloudflare account.
 
 | | |
 |---|---|
-| **Books** | EPUB, TXT and pasted text (parsed in the browser), any Project Gutenberg book, any Wikipedia article. Original files are kept in R2 and can be downloaded again. |
+| **Books** | EPUB, TXT and pasted text (parsed in a Web Worker in the browser), any Project Gutenberg book, any Wikipedia article. Original files are kept in R2 and can be downloaded again. |
 | **Typing** | Live speed and accuracy, three mistake modes, forgiving punctuation (straight quotes for curly, `-` for any dash, `...` for an ellipsis), IME input for Chinese, Japanese and Korean, typewriter scrolling, zen mode (`Alt+Z`), skip or go back a paragraph (`Tab` / `Shift+Tab`), start from any paragraph or chapter. |
+| **Word test** | "Complete the Words", after the TOEFL iBT reading task introduced in January 2026: a 70 to 100 word paragraph, first sentence whole, then ten words missing their second half. Workers AI rewrites the pages you are typing into the paragraph; the gaps and answer key are cut by rule. Without AI (offline, local, allowance spent) the book's own sentences are used. |
 | **Notes** | Highlight any passage, attach notes, copy them all as Markdown. |
 | **Progress** | Year heat map, speed by day, streak, XP and levels, weakest letter pairs and triples by error rate and by speed, time per book. |
 | **People** | XP leaderboard (all time or last 7 days), follow others, see who is typing right now. Everyone on the Access guest list is a member; a profile can be hidden. |
@@ -28,6 +29,23 @@ e2e              Playwright tests that type a book through in a real browser
 
 The Pages site forwards `/api/*` to the Worker through a service binding, so one Cloudflare Access
 application (email one-time code, allowlist) protects both. The Worker verifies the Access token itself.
+
+## Where an EPUB is parsed, and why
+
+An EPUB is an untrusted zip of untrusted markup. It is parsed **in a one-shot Web Worker in the
+browser**, by a DOM-free parser in `packages/shared/src/epub.ts`; the Cloudflare Worker only checks
+and stores the result.
+
+| Concern | What this buys |
+|---|---|
+| Cost | Parsing uses no server CPU, so the API fits the Workers Free plan's 10 ms CPU per request. Server-side parsing would not. |
+| Performance | The page never freezes during import; a file that takes over 60 s is abandoned. |
+| Security | The parser is a tokenizer (htmlparser2), so nothing in the book is evaluated or rendered. Only text files inside the zip are unpacked, each capped at 16 MB and 96 MB in total, checked before decompression. A hostile file can at worst kill the throwaway worker. |
+| Trust boundary | The server does not trust the browser: `checkContent` rejects anything that is not chapters of plain, control-character-free paragraphs of at most 5,000 characters, in one cheap pass. Text is stored as JSON and rendered as text; original files are served only as opaque downloads. |
+| Complexity | One parser, no DOM, so the same code can run in a Cloudflare Worker later (an import endpoint for scripts) without a rewrite. |
+
+Workers AI calls are counted per person per day (`AI_DAILY_CALLS`, default 100) and the model is
+set by `AI_MODEL`, both optional variables in `apps/api/wrangler.toml`.
 
 ## Run it locally
 

@@ -14,6 +14,7 @@ import {
 } from '@tmo/shared'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'wouter'
+import { ClozeTest } from '../components/ClozeTest'
 import { NotesPanel } from '../components/NotesPanel'
 import { Appearance, SoundSettings, TypingSettings } from '../components/SettingsSections'
 import { api } from '../lib/api'
@@ -62,7 +63,7 @@ export function Reader({ id }: { id: string }) {
   const [composing, setComposing] = useState('')
   const [focused, setFocused] = useState(false)
   const [zen, setZen] = useState(false)
-  const [panel, setPanel] = useState<null | 'chapters' | 'notes' | 'look'>(null)
+  const [panel, setPanel] = useState<null | 'chapters' | 'notes' | 'look' | 'test'>(null)
   const [finished, setFinished] = useState(false)
   const [highlights, setHighlights] = useState<Highlight[]>([])
   const [pick, setPick] = useState<{ x: number; y: number; h: Omit<Highlight, 'id' | 'createdAt' | 'note'> } | null>(null)
@@ -423,6 +424,7 @@ export function Reader({ id }: { id: string }) {
             {t('Notes')}
             {highlights.length > 0 && ` ${highlights.length}`}
           </button>
+          <button onClick={() => setPanel('test')}>{t('Word test')}</button>
           <button onClick={() => setPanel('look')}>{t('Look and sound')}</button>
           <button onClick={() => setZen(true)} title="Alt+Z">
             {t('Zen')}
@@ -534,7 +536,10 @@ export function Reader({ id }: { id: string }) {
         </button>
       )}
 
-      {panel && (
+      {panel === 'test' && (
+        <ClozeTest book={book} paragraphs={chapter.paragraphs.slice(Math.max(0, pos.paragraph - 6), pos.paragraph + 8)} onClose={() => setPanel(null)} />
+      )}
+      {panel && panel !== 'test' && (
         <aside className="panel" role="dialog" aria-label={t(panel === 'chapters' ? 'Chapters' : panel === 'notes' ? 'Notes' : 'Look and sound')}>
           <header>
             <h2>{t(panel === 'chapters' ? 'Chapters' : panel === 'notes' ? 'Notes' : 'Look and sound')}</h2>
@@ -573,7 +578,7 @@ export function Reader({ id }: { id: string }) {
           )}
         </aside>
       )}
-      {panel && <div className="scrim" onClick={() => setPanel(null)} />}
+      {panel && panel !== 'test' && <div className="scrim" onClick={() => setPanel(null)} />}
     </div>
   )
 }

@@ -92,4 +92,5 @@ export interface Stats {
   daily: { day: string; chars: number; ms: number; keystrokes: number; errors: number; xp: number }[]
   ngrams: { gram: string; count: number; errors: number; ms: number }[]
   books: { bookId: string; title: string; chars: number; ms: number }[]
+  cloze: { tests: number; correct: number; total: number }
 }

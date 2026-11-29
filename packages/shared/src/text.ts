@@ -20,7 +20,8 @@ const LIGATURES: Record<string, string> = { ﬀ: 'ff', ﬁ: 'fi', ﬂ: 'fl', ﬃ
 export function cleanParagraph(raw: string): string {
   return raw
     .normalize('NFC')
-    .replace(/[­​-‍⁠﻿]/g, '')
+    // Control characters, soft hyphens and zero-width marks: invisible, untypeable, and unwanted in storage.
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F­​-‍⁠﻿]/g, '')
     .replace(/[ﬀ-ﬆ]/g, (m) => LIGATURES[m] ?? m)
     .replace(/[\s  -   ]+/g, ' ')
     .replace(/^[ 　]+|[ 　]+$/g, '')
@@ -144,8 +145,8 @@ export function parseTxt(raw: string, fallbackTitle = 'Text'): BookContent {
     }
   }
   if (current.paragraphs.length) chapters.push(current)
-  if (chapters.length === 1) return { chapters: chunkChapter(chapters[0]!) }
-  return { chapters }
+  if (chapters.length === 1) return normalizeContent({ chapters: chunkChapter(chapters[0]!) })
+  return normalizeContent({ chapters })
 }
 
 /** Wikipedia plain-text extracts mark sections as "== Title ==". */
@@ -166,18 +167,65 @@ export function parseWikiExtract(extract: string, title: string): BookContent {
     if (p && current) current.paragraphs.push(p)
   }
   if (current?.paragraphs.length) chapters.push(current)
+  return normalizeContent({ chapters })
+}
+
+export const CONTENT_LIMITS = { chapters: 5000, paragraphs: 400000, paragraphChars: 5000, titleChars: 300, splitAt: 2000 }
+
+/** A paragraph too long to type comfortably is cut at sentence ends. */
+export function splitLong(p: string, max = CONTENT_LIMITS.splitAt): string[] {
+  if (p.length <= max) return [p]
+  const sentences = p.match(/[^.!?\u3002\uFF01\uFF1F]+[.!?\u3002\uFF01\uFF1F]*["'\u201D\u2019\u300D\u300F)\uFF09]*\s*/g) ?? [p]
+  const out: string[] = []
+  let cur = ''
+  const push = () => {
+    const t = cur.trim()
+    if (t) out.push(t)
+    cur = ''
+  }
+  for (let s of sentences) {
+    if (cur.length + s.length > max) push()
+    // One endless sentence: cut at the last space before the limit, or flat at the limit for unspaced scripts.
+    while (s.length > max) {
+      const cut = s.lastIndexOf(' ', max)
+      const at = cut > max / 2 ? cut : max
+      out.push(s.slice(0, at).trim())
+      s = s.slice(at)
+    }
+    cur += s
+  }
+  push()
+  return out
+}
+
+/** Every parser finishes here, so stored books always satisfy checkContent. */
+export function normalizeContent(content: BookContent): BookContent {
+  const chapters: Chapter[] = []
+  for (const ch of content.chapters.slice(0, CONTENT_LIMITS.chapters)) {
+    const paragraphs = ch.paragraphs.flatMap((p) => splitLong(cleanParagraph(p))).filter(Boolean)
+    if (paragraphs.length) chapters.push({ title: cleanParagraph(ch.title).slice(0, CONTENT_LIMITS.titleChars) || `Section ${chapters.length + 1}`, paragraphs })
+  }
   return { chapters }
 }
 
-export function validContent(value: unknown): value is BookContent {
+/**
+ * The server's gate for text parsed elsewhere. It only inspects, in one cheap pass,
+ * so it fits a Worker's CPU budget; it returns what is wrong, or null.
+ */
+export function checkContent(value: unknown): string | null {
   const c = value as BookContent
-  return (
-    !!c &&
-    Array.isArray(c.chapters) &&
-    c.chapters.length > 0 &&
-    c.chapters.every(
-      (ch) =>
-        typeof ch?.title === 'string' && Array.isArray(ch.paragraphs) && ch.paragraphs.every((p) => typeof p === 'string' && p.length > 0),
-    )
-  )
+  if (!c || !Array.isArray(c.chapters) || !c.chapters.length) return 'No readable text was found in that file.'
+  if (c.chapters.length > CONTENT_LIMITS.chapters) return 'That book has more chapters than this library accepts.'
+  const control = /[\u0000-\u001F\u007F]/
+  let paragraphs = 0
+  for (const ch of c.chapters) {
+    if (typeof ch?.title !== 'string' || ch.title.length > CONTENT_LIMITS.titleChars || control.test(ch.title)) return 'A chapter title in that book is malformed.'
+    if (!Array.isArray(ch.paragraphs) || !ch.paragraphs.length) return 'A chapter in that book is empty.'
+    paragraphs += ch.paragraphs.length
+    if (paragraphs > CONTENT_LIMITS.paragraphs) return 'That book has more paragraphs than this library accepts.'
+    for (const p of ch.paragraphs) {
+      if (typeof p !== 'string' || !p.length || p.length > CONTENT_LIMITS.paragraphChars || control.test(p)) return 'A paragraph in that book is malformed.'
+    }
+  }
+  return null
 }

@@ -1,3 +1,5 @@
 export * from './types'
 export * from './text'
 export * from './stats'
+export * from './epub'
+export * from './cloze'

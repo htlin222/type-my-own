@@ -133,6 +133,14 @@ export function StatsPage() {
           <dt>{t('Day streak')}</dt>
           <dd>{streak(stats.daily.map((d) => d.day))}</dd>
         </div>
+        {stats.cloze?.tests > 0 && (
+          <div>
+            <dt>{t('Word tests')}</dt>
+            <dd>
+              {Math.round((stats.cloze.correct / stats.cloze.total) * 100)}% <small>{stats.cloze.tests} {t('taken')}</small>
+            </dd>
+          </div>
+        )}
       </dl>
 
       <section>
