@@ -1,8 +1,10 @@
-import { accuracy, levelFor, localDay, streak, wpm, type Stats } from '@tmo/shared'
+import { accuracy, levelFor, localDay, pickDrillSentences, streak, weakGrams, wpm, type BookMeta, type Stats } from '@tmo/shared'
 import { useEffect, useMemo, useState } from 'react'
+import { Link, useLocation } from 'wouter'
 import { api } from '../lib/api'
 import { useT } from '../lib/i18n'
 import { useMe } from '../lib/me'
+import { loadContent } from '../lib/offline'
 import { useSettings } from '../lib/settings'
 
 const hours = (ms: number) => (ms >= 3600000 ? `${(ms / 3600000).toFixed(1)} h` : ms >= 60000 ? `${Math.round(ms / 60000)} min` : `${Math.round(ms / 1000)} s`)
@@ -74,6 +76,31 @@ export function StatsPage() {
   const [stats, setStats] = useState<Stats | null>(null)
   const [error, setError] = useState('')
   const [size, setSize] = useState<2 | 3>(2)
+  const [drillNote, setDrillNote] = useState('')
+  const [, navigate] = useLocation()
+
+  // Builds a drill from the book being typed: its own sentences, picked for the weakest letter combinations.
+  const startDrill = async () => {
+    if (!stats) return
+    setDrillNote(t('Choosing sentences'))
+    try {
+      const shelf = await api<BookMeta[]>('/books')
+      const grams = weakGrams(stats.ngrams)
+      for (const book of shelf.filter((b) => b.progress).concat(shelf.filter((b) => !b.progress)).slice(0, 3)) {
+        const content = await loadContent(book.id)
+        const from = book.progress?.finishedAt ? 0 : (book.progress?.chapter ?? 0)
+        const chapters = [...content.chapters.slice(from), ...content.chapters.slice(0, from)]
+        const picked = pickDrillSentences(chapters.flatMap((c) => c.paragraphs).slice(0, 4000), grams)
+        if (picked.length >= 3) {
+          sessionStorage.setItem('tmo.drill', JSON.stringify({ title: `${t('Drill')}: ${grams.join(' ')}`, sourceBookId: book.id, content: { chapters: [{ title: `${t('From')} ${book.title}`, paragraphs: picked }] } }))
+          return navigate('/read/drill')
+        }
+      }
+      setDrillNote(t('Your recent books have too few English sentences with these combinations. Type a little more and try again.'))
+    } catch (e) {
+      setDrillNote((e as Error).message)
+    }
+  }
   useEffect(() => {
     api<Stats>('/stats').then(setStats).catch((e) => setError(e.message))
   }, [])
@@ -133,6 +160,19 @@ export function StatsPage() {
           <dt>{t('Day streak')}</dt>
           <dd>{streak(stats.daily.map((d) => d.day))}</dd>
         </div>
+        {stats.words?.total > 0 && (
+          <div>
+            <dt>{t('Words saved')}</dt>
+            <dd>
+              {stats.words.total}{' '}
+              <small>
+                <Link href="/words">
+                  {stats.words.due} {t('due')}
+                </Link>
+              </small>
+            </dd>
+          </div>
+        )}
         {stats.cloze?.tests > 0 && (
           <div>
             <dt>{t('Word tests')}</dt>
@@ -173,6 +213,14 @@ export function StatsPage() {
             {t('Triples')}
           </button>
         </div>
+        {grams.slow.length > 0 && (
+          <div className="row">
+            <button className="btn primary" onClick={startDrill}>
+              {t('Drill these in sentences from my book')}
+            </button>
+            {drillNote && <span className="quiet" role="status">{drillNote}</span>}
+          </div>
+        )}
         {!grams.slow.length ? (
           <p className="quiet">{t('Keep typing: a combination needs to come up eight times before it is measured.')}</p>
         ) : (

@@ -93,4 +93,18 @@ export interface Stats {
   ngrams: { gram: string; count: number; errors: number; ms: number }[]
   books: { bookId: string; title: string; chars: number; ms: number }[]
   cloze: { tests: number; correct: number; total: number }
+  words: { total: number; due: number; known: number }
+}
+
+export interface SavedWord {
+  id: string
+  word: string
+  meaning: string
+  sentence: string
+  bookId: string | null
+  reps: number
+  intervalDays: number
+  lapses: number
+  dueAt: number
+  createdAt: number
 }

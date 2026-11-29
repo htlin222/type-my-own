@@ -11,10 +11,12 @@ import { Reader } from './pages/Reader'
 import { SettingsPage } from './pages/Settings'
 import { Shelf } from './pages/Shelf'
 import { StatsPage } from './pages/Stats'
+import { Words } from './pages/Words'
 
 const NAV = [
   ['/', 'Shelf'],
   ['/add', 'Add a book'],
+  ['/words', 'Words'],
   ['/stats', 'Progress'],
   ['/people', 'People'],
   ['/settings', 'Settings'],
@@ -82,6 +84,7 @@ export function App() {
         <Switch>
           <Route path="/" component={Shelf} />
           <Route path="/add" component={Add} />
+          <Route path="/words" component={Words} />
           <Route path="/stats" component={StatsPage} />
           <Route path="/people" component={People} />
           <Route path="/settings" component={SettingsPage} />

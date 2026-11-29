@@ -54,6 +54,14 @@ const ZH: Record<string, string> = {
   'These pages cannot make a test. It needs a few sentences of English text; try again further into the book.': '這幾頁無法出題。需要幾句英文內容，請往後打一些再試。',
   'Rewritten from the pages you are typing by Workers AI. The gaps follow a fixed rule, so the answers are exact.': '由 Workers AI 根據你正在打的內容改寫。挖空依固定規則產生，所以答案是精確的。',
   'Quoted directly from the pages you are typing.': '直接取自你正在打的內容。', 'Word tests': '單字測驗', taken: '次',
+  Words: '單字', 'Look up': '查詢', 'Looking it up': '查詢中', Meaning: '意思', 'No definition found. Write your own.': '查不到解釋，可以自己寫。', 'Save word': '儲存單字', 'Saved for review': '已存入複習',
+  'Due now': '現在到期', In: '再', day: '天', days: '天', 'to review': '個待複習', 'No meaning saved. Recall the word from its sentence.': '沒有存意思。請從句子回想這個字。',
+  'The word is': '答案是', 'Type it once to continue.': '輸入一次後繼續。', 'Type the missing word': '輸入缺少的單字', Check: '確認',
+  'No saved words yet. In a book, double-click a word you are not typing and choose Look up.': '還沒有儲存單字。在書裡對不是正在輸入的字按兩下，再選「查詢」。',
+  'Nothing is due. Saved words come back here when it is time to recall them.': '目前沒有到期的單字。該複習時，單字會回到這裡。', 'Your list': '你的單字表', Remove: '移除',
+  'Back to progress': '回到進度', 'Drill done': '練習完成', Drill: '練習', From: '取自', 'Choosing sentences': '正在挑選句子', 'Drill these in sentences from my book': '用我書裡的句子練習這些組合',
+  'Your recent books have too few English sentences with these combinations. Type a little more and try again.': '你最近的書裡含這些組合的英文句子太少。多打一些再試。',
+  'Words saved': '已存單字', due: '個到期',
   Slowest: '最慢', of: '共', 'Time in each book': '每本書的時間',
 }
 

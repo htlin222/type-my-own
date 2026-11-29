@@ -2,9 +2,13 @@ import {
   accuracy,
   charMatches,
   charsBefore,
+  cleanWord,
+  countChars,
   levelFor,
   localDay,
+  lookupable,
   prepareParagraph,
+  sentencesOf,
   wpm,
   xpFor,
   type BookContent,
@@ -16,6 +20,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Link } from 'wouter'
 import { ClozeTest } from '../components/ClozeTest'
 import { NotesPanel } from '../components/NotesPanel'
+import { WordCard } from '../components/WordCard'
 import { Appearance, SoundSettings, TypingSettings } from '../components/SettingsSections'
 import { api } from '../lib/api'
 import { useT } from '../lib/i18n'
@@ -29,6 +34,27 @@ type Pos = { chapter: number; paragraph: number }
 const newSession = () => ({ id: crypto.randomUUID(), startedAt: 0, ms: 0, chars: 0, keystrokes: 0, errors: 0, ngrams: {} as NgramMap })
 const IDLE_MS = 5000
 const fmtTime = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`
+
+/** The sentence of a paragraph that contains the character at `start`. */
+function sentenceAt(text: string, start: number): string {
+  let at = 0
+  for (const s of sentencesOf(text)) {
+    const i = text.indexOf(s, at)
+    if (i < 0) continue
+    if (start < i + s.length) return s
+    at = i + s.length
+  }
+  return text.slice(0, 300)
+}
+
+type Drill = { title: string; sourceBookId: string; content: BookContent }
+function readDrill(): Drill | null {
+  try {
+    return JSON.parse(sessionStorage.getItem('tmo.drill') ?? 'null')
+  } catch {
+    return null
+  }
+}
 
 function Marked({ text, marks, onPick }: { text: string; marks: Highlight[]; onPick: (id: string) => void }) {
   if (!marks.length) return <>{text}</>
@@ -67,6 +93,10 @@ export function Reader({ id }: { id: string }) {
   const [finished, setFinished] = useState(false)
   const [highlights, setHighlights] = useState<Highlight[]>([])
   const [pick, setPick] = useState<{ x: number; y: number; h: Omit<Highlight, 'id' | 'createdAt' | 'note'> } | null>(null)
+  const [lookup, setLookup] = useState<{ x: number; y: number; word: string; sentence: string } | null>(null)
+  // A drill is a throwaway book kept in this tab: it is typed like any other, but has no saved position or notes.
+  const drill = useMemo(() => (id === 'drill' ? readDrill() : null), [id])
+  const isDrill = id === 'drill'
   const [visit, setVisit] = useState({ chars: 0, keystrokes: 0, errors: 0, ms: 0 })
   const [caret, setCaret] = useState({ x: 0, y: 0, h: 0, w: 0, ready: false })
 
@@ -91,6 +121,13 @@ export function Reader({ id }: { id: string }) {
   // ── Loading ────────────────────────────────────────────────────────────────
   useEffect(() => {
     let alive = true
+    if (isDrill) {
+      if (!drill) return setError('This drill has expired. Start a new one from the Progress page.')
+      const c = drill.content
+      setBook({ id, title: drill.title, author: '', language: 'en', source: 'paste', sourceRef: null, genre: null, summary: null, charCount: countChars(c), chapterCount: c.chapters.length, hasOriginal: false, shared: false, mine: true, ownerName: '', createdAt: 0, progress: null })
+      setContent(c)
+      return
+    }
     Promise.all([api<BookMeta>(`/books/${id}`).catch((e) => (book ? book : Promise.reject(e))), loadContent(id)])
       .then(([b, c]) => {
         if (!alive) return
@@ -111,20 +148,20 @@ export function Reader({ id }: { id: string }) {
   const flushSession = useCallback(() => {
     const x = sess.current
     if (x.chars > 0) {
-      queueSession({ id: x.id, bookId: id, startedAt: x.startedAt, durationMs: x.ms, chars: x.chars, keystrokes: x.keystrokes, errors: x.errors, day: localDay(new Date(x.startedAt)), ngrams: x.ngrams })
+      queueSession({ id: x.id, bookId: drill?.sourceBookId ?? id, startedAt: x.startedAt, durationMs: x.ms, chars: x.chars, keystrokes: x.keystrokes, errors: x.errors, day: localDay(new Date(x.startedAt)), ngrams: x.ngrams })
       flushSoon(300)
     }
     sess.current = newSession()
     lastKey.current = 0
-  }, [id])
+  }, [id, drill])
 
   const saveProgress = useCallback(
     (p: Pos, done = false) => {
-      if (!content) return
+      if (!content || isDrill) return
       queueProgress(id, { ...p, positionChars: charsBefore(content, p.chapter, p.paragraph), updatedAt: Date.now(), finishedAt: done ? Date.now() : null })
       flushSoon(done ? 300 : 4000)
     },
-    [content, id],
+    [content, id, isDrill],
   )
 
   useEffect(() => {
@@ -239,7 +276,7 @@ export function Reader({ id }: { id: string }) {
         flushSession()
         announce(null)
       }, 30000)
-      if (now - lastAnnounce.current > 10000 && book) {
+      if (now - lastAnnounce.current > 10000 && book && !isDrill) {
         lastAnnounce.current = now
         announce(book.title, wpm(tally.current.chars, tally.current.ms))
       }
@@ -288,13 +325,13 @@ export function Reader({ id }: { id: string }) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && panel) return setPanel(null)
       const el = document.activeElement
-      if (panel || finished || e.metaKey || e.ctrlKey || e.altKey || e.key.length !== 1) return
+      if (panel || lookup || finished || e.metaKey || e.ctrlKey || e.altKey || e.key.length !== 1) return
       if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || el instanceof HTMLButtonElement) return
       inputRef.current?.focus()
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [panel, finished])
+  }, [panel, lookup, finished])
 
   useEffect(() => {
     if (content && !panel && !finished) inputRef.current?.focus({ preventScroll: true })
@@ -330,7 +367,7 @@ export function Reader({ id }: { id: string }) {
   // ── Highlights ─────────────────────────────────────────────────────────────
   const onMouseUp = () => {
     const sel = getSelection()
-    if (!sel || sel.isCollapsed || !sel.rangeCount) {
+    if (isDrill || !sel || sel.isCollapsed || !sel.rangeCount) {
       setPick(null)
       if (!panel) inputRef.current?.focus({ preventScroll: true })
       return
@@ -346,6 +383,14 @@ export function Reader({ id }: { id: string }) {
     const start = pre.toString().length
     const r = range.getBoundingClientRect()
     if (quote.trim()) setPick({ x: r.left + r.width / 2, y: r.top, h: { bookId: id, chapter: pos.chapter, paragraph: Number(el.dataset.p), start, end: start + quote.length, quote } })
+  }
+
+  const openLookup = () => {
+    if (!pick || !chapter) return
+    const text = prepareParagraph(chapter.paragraphs[pick.h.paragraph] ?? '', s.forgiving)
+    setLookup({ x: pick.x, y: pick.y, word: cleanWord(pick.h.quote), sentence: sentenceAt(text, pick.h.start) })
+    getSelection()?.removeAllRanges()
+    setPick(null)
   }
 
   const addHighlight = () => {
@@ -411,7 +456,7 @@ export function Reader({ id }: { id: string }) {
     <div className={`reader${zen ? ' zen' : ''}`} style={{ '--read-font': `var(--font-${s.font})`, '--read-size': `${s.fontSize}px`, '--read-width': `${s.lineWidth}ch` } as React.CSSProperties}>
       <div className="hairline" style={{ '--pct': `${pct}%` } as React.CSSProperties} role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label={t('Typed so far')} />
       <header className="running-head">
-        <Link href="/" className="back" aria-label={t('Back to your shelf')}>
+        <Link href={isDrill ? '/stats' : '/'} className="back" aria-label={t(isDrill ? 'Back to progress' : 'Back to your shelf')}>
           ←
         </Link>
         <button className="where" onClick={() => setPanel('chapters')} title="Alt+C">
@@ -420,11 +465,13 @@ export function Reader({ id }: { id: string }) {
         </button>
         {s.statsAt === 'top' && statsEl}
         <div className="tools">
-          <button onClick={() => setPanel('notes')} title="Alt+N">
-            {t('Notes')}
-            {highlights.length > 0 && ` ${highlights.length}`}
-          </button>
-          <button onClick={() => setPanel('test')}>{t('Word test')}</button>
+          {!isDrill && (
+            <button onClick={() => setPanel('notes')} title="Alt+N">
+              {t('Notes')}
+              {highlights.length > 0 && ` ${highlights.length}`}
+            </button>
+          )}
+          {!isDrill && <button onClick={() => setPanel('test')}>{t('Word test')}</button>}
           <button onClick={() => setPanel('look')}>{t('Look and sound')}</button>
           <button onClick={() => setZen(true)} title="Alt+Z">
             {t('Zen')}
@@ -434,13 +481,13 @@ export function Reader({ id }: { id: string }) {
 
       {finished ? (
         <main className="gate">
-          <h1>{t('You typed the whole book')}</h1>
+          <h1>{t(isDrill ? 'Drill done' : 'You typed the whole book')}</h1>
           <p>
             {book.title}, {total.toLocaleString()} {t('characters')}.
           </p>
           <div className="row">
-            <Link href="/" className="btn primary">
-              {t('Back to your shelf')}
+            <Link href={isDrill ? '/stats' : '/'} className="btn primary">
+              {t(isDrill ? 'Back to progress' : 'Back to your shelf')}
             </Link>
             <button
               className="btn"
@@ -516,7 +563,7 @@ export function Reader({ id }: { id: string }) {
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
           />
-          {!focused && !panel && (
+          {!focused && !panel && !lookup && (
             <p className="nudge" role="status">
               {t('Press any key to keep typing')}
             </p>
@@ -531,9 +578,21 @@ export function Reader({ id }: { id: string }) {
         </button>
       )}
       {pick && (
-        <button className="pick" style={{ left: pick.x, top: pick.y }} onMouseDown={(e) => e.preventDefault()} onClick={addHighlight}>
-          {t('Highlight')}
-        </button>
+        <div className="pick" style={{ left: pick.x, top: pick.y }} onMouseDown={(e) => e.preventDefault()}>
+          {lookupable(pick.h.quote) && <button onClick={openLookup}>{t('Look up')}</button>}
+          <button onClick={addHighlight}>{t('Highlight')}</button>
+        </div>
+      )}
+      {lookup && (
+        <WordCard
+          key={lookup.word + lookup.sentence}
+          {...lookup}
+          bookId={id}
+          onClose={() => {
+            setLookup(null)
+            inputRef.current?.focus({ preventScroll: true })
+          }}
+        />
       )}
 
       {panel === 'test' && (

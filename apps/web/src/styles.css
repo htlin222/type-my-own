@@ -921,13 +921,44 @@ button.gutter:hover {
   position: fixed;
   transform: translate(-50%, calc(-100% - 8px));
   z-index: 8;
-  border: 0;
+  display: flex;
   border-radius: 4px;
-  padding: 0.375rem 0.75rem;
+  overflow: hidden;
   background: var(--ink);
+}
+.pick button {
+  border: 0;
+  padding: 0.375rem 0.75rem;
+  background: none;
   color: var(--bg);
   font: 500 0.875rem var(--ui);
   cursor: pointer;
+}
+.pick button + button {
+  border-left: 1px solid color-mix(in oklab, var(--bg) 30%, transparent);
+}
+.pick button:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.word-card {
+  position: fixed;
+  z-index: 11;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  display: grid;
+  gap: 0.5rem;
+  padding: 1rem;
+  background: var(--bg);
+  border: 1px solid var(--muted);
+  border-radius: 6px;
+}
+.word-card strong {
+  font: 500 1.375rem/1.2 var(--display);
+}
+.word-card p,
+.word-card .row {
+  margin: 0;
 }
 .zen .running-head,
 .zen .running-foot {
@@ -1184,4 +1215,65 @@ button.gutter:hover {
 .cloze-score {
   font: 500 2rem/1 var(--display);
   font-variant-numeric: tabular-nums;
+}
+
+/* ── Words ─────────────────────────────────────────────────────────────────── */
+.review {
+  max-width: 40rem;
+  padding: 1.5rem 0 2.5rem;
+  margin-bottom: 2.5rem;
+  border-bottom: 1px solid var(--line);
+}
+.review-meaning {
+  font: 500 1.75rem/1.25 var(--display);
+  margin: 0.25rem 0 1rem;
+}
+.review-sentence {
+  font: 400 1.25rem/1.7 var(--font-literata);
+  margin-bottom: 1.25rem;
+}
+.review-gap {
+  font-family: var(--font-jetbrains);
+  font-size: 0.9em;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+}
+.review-gap.right {
+  font-family: inherit;
+  font-size: inherit;
+  letter-spacing: 0;
+  font-weight: 600;
+}
+.review-answer {
+  border-left: 3px solid var(--error);
+  padding-left: 0.75rem;
+}
+.review-clear {
+  padding: 1.5rem 0 2.5rem;
+  margin-bottom: 2.5rem;
+  border-bottom: 1px solid var(--line);
+  font: 500 1.375rem/1.4 var(--display);
+}
+table.words th {
+  width: 22%;
+  font: 500 1.125rem var(--display);
+}
+table.words td {
+  padding: 0.5rem 1rem 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+table.words th {
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  padding-top: 0.5rem;
+}
+table.words td:nth-last-child(-n + 2) {
+  white-space: nowrap;
+  width: 1%;
+}
+@media (max-width: 760px) {
+  table.words td:nth-last-child(2) {
+    display: none;
+  }
 }
