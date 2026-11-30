@@ -10,6 +10,7 @@ const ZH: Record<string, string> = {
   'You were typing': '上次打到', Chapter: '章節', 'Keep typing': '繼續打字', 'Your shelf': '你的書架',
   'Your shelf is empty': '書架還是空的', 'Add a file, paste a passage, or pick a classic from Project Gutenberg.': '加入檔案、貼上一段文字，或從古騰堡計畫挑一本經典。',
   'Loading your shelf': '正在載入書架', 'Reload shelf': '重新載入書架',
+  'A new version is available.': '有新版本可用。', 'Refresh page': '重新整理頁面', Later: '稍後',
   'Options for': '選項：', 'Stop sharing': '停止分享', 'Share with everyone here': '分享給這裡的所有人', 'Download original file': '下載原始檔案',
   'Remove this book, its file, and your progress in it? This cannot be undone.': '要移除這本書、它的檔案和你的進度嗎？此動作無法復原。',
   'Take this book off your shelf? Your progress in it will be removed.': '要把這本書從書架拿掉嗎？你在這本書的進度會被移除。', 'Remove book': '移除書籍', 'Take off my shelf': '從我的書架拿掉',

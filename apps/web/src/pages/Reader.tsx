@@ -28,6 +28,7 @@ import { useMe } from '../lib/me'
 import { flushSoon, loadContent, localProgress, queueProgress, queueSession, recallShelf } from '../lib/offline'
 import { useSettings, type Widget } from '../lib/settings'
 import { errorSound, keySound, prepareTypingSounds, setAmbient, warmTypingAudio } from '../lib/sound'
+import { BEFORE_APP_RELOAD } from '../lib/useAppUpdate'
 
 type Pos = { chapter: number; paragraph: number }
 const newSession = () => ({ id: crypto.randomUUID(), startedAt: 0, ms: 0, chars: 0, keystrokes: 0, errors: 0, ngrams: {} as NgramMap })
@@ -188,8 +189,10 @@ export function Reader({ id }: { id: string }) {
   useEffect(() => {
     const onHide = () => document.visibilityState === 'hidden' && flushSession()
     document.addEventListener('visibilitychange', onHide)
+    window.addEventListener(BEFORE_APP_RELOAD, flushSession)
     return () => {
       document.removeEventListener('visibilitychange', onHide)
+      window.removeEventListener(BEFORE_APP_RELOAD, flushSession)
       clearTimeout(idleTimer.current)
       flushSession()
       announce(null)
