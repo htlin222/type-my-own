@@ -1,6 +1,11 @@
+export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6
+
 export interface Chapter {
   title: string
+  titleLevel?: HeadingLevel
   paragraphs: string[]
+  /** Source heading levels, keyed by paragraph index. */
+  headings?: Record<number, HeadingLevel>
 }
 
 export interface BookContent {

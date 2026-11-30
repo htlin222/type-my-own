@@ -45,13 +45,20 @@ describe('parseEpub', () => {
     expect(book.author).toBe('A. Tester')
     expect(book.language).toBe('en')
     expect(book.content.chapters).toEqual([
-      { title: 'Morning', paragraphs: ['The kettle was already whistling.', 'She ignored it — mostly.', 'Still morning.'] },
-      { title: 'Evening', paragraphs: ['Rain again.', 'Tea'] },
+      { title: 'Morning', titleLevel: 1, paragraphs: ['The kettle was already whistling.', 'She ignored it — mostly.', 'Still morning.'] },
+      { title: 'Evening', titleLevel: 2, paragraphs: ['Rain again.', 'Tea'] },
     ])
     expect(checkContent(book.content)).toBeNull()
   })
   it('falls back to the EPUB 2 NCX for chapter names', () => {
     expect(parseEpub(makeEpub(BOOK, {}, 'ncx')).content.chapters.map((c) => c.title)).toEqual(['Dawn', 'Dusk'])
+  })
+  it('preserves nested heading levels in both a chapter and its continuation', () => {
+    const { content } = parseEpub(makeEpub({ c1: '<h1>One</h1><h2>First section</h2><p>First line.</p><h3>Detail</h3>', c1b: '<p>More text.</p><h6>Last detail</h6>' }))
+    expect(content.chapters).toEqual([
+      { title: 'Morning', titleLevel: 1, paragraphs: ['First section', 'First line.', 'Detail', 'More text.', 'Last detail'], headings: { 0: 2, 2: 3, 4: 6 } },
+    ])
+    expect(checkContent(content)).toBeNull()
   })
   it('keeps only text: scripts, styles, footnotes and hidden content never reach the book', () => {
     const blocks = blocksOf(
@@ -104,5 +111,7 @@ describe('content limits', () => {
     expect(checkContent({ chapters: [{ title: 't', paragraphs: ['a\nb'] }] })).toMatch(/paragraph/)
     expect(checkContent({ chapters: [{ title: 't', paragraphs: ['x'.repeat(5001)] }] })).toMatch(/paragraph/)
     expect(checkContent({ chapters: [{ title: 't', paragraphs: [42] }] })).toMatch(/paragraph/)
+    expect(checkContent({ chapters: [{ title: 't', titleLevel: 7, paragraphs: ['text'] }] })).toMatch(/title/)
+    expect(checkContent({ chapters: [{ title: 't', headings: { 1: 2 }, paragraphs: ['text'] }] })).toMatch(/heading/)
   })
 })

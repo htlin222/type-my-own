@@ -74,7 +74,7 @@ export function SettingsPage() {
 
       <section className="stack">
         <h2>{t('Your data')}</h2>
-        <p>{t('Book text and files are stored in R2, and account data in D1. Workers AI may process short excerpts. Vocabulary lookup may send the selected word to a public dictionary.')}</p>
+        <p>{t('Book text and files are stored in R2, and account data in D1. Workers AI may process short excerpts. Vocabulary lookup may send the selected word or phrase to a public dictionary or translation service.')}</p>
         <div className="row">
           <a className="btn" href="/api/export">
             {t('Download everything as JSON')}

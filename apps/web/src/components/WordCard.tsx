@@ -38,19 +38,25 @@ export function WordCard({ word, sentence, bookId, x, y, onClose }: { word: stri
       className="word-card"
       role="dialog"
       aria-label={t('Look up: {word}', { word })}
-      style={{ left: Math.min(Math.max(x - 170, 12), window.innerWidth - 352), ...(below ? { top: y + 34 } : { bottom: window.innerHeight - y + 10 }) }}
+      style={{
+        '--word-card-x': `${x}px`,
+        '--word-card-top': below ? `${Math.max(12, y + 24)}px` : 'auto',
+        '--word-card-bottom': below ? 'auto' : `${Math.max(12, window.innerHeight - y + 12)}px`,
+        '--word-card-space': `${Math.max(0, below ? window.innerHeight - y - 36 : y - 24)}px`,
+      } as React.CSSProperties}
       onSubmit={save}
       onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), onClose())}
     >
-      <strong>{word}</strong>
+      <strong lang="en">{word}</strong>
       <p className="quiet">{sentence}</p>
       <label>
         {state === 'looking' ? t('Looking it up') : t('Meaning')}
         <textarea
           rows={3}
           value={meaning}
+          lang={locale}
           autoFocus
-          placeholder={state === 'ready' ? t('No definition found. Write your own.') : ''}
+          placeholder={state === 'ready' ? t(locale === 'zh-TW' ? 'No Traditional Chinese definition found. Write your own.' : 'No definition found. Write your own.') : ''}
           onChange={(e) => {
             touched.current = true
             setMeaning(e.target.value)

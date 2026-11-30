@@ -1,7 +1,7 @@
 import { unzipSync } from 'fflate'
 import { Parser } from 'htmlparser2'
-import { cleanParagraph, normalizeContent } from './text'
-import type { BookContent, Chapter } from './types'
+import { appendParagraph, cleanParagraph, normalizeContent } from './text'
+import type { BookContent, Chapter, HeadingLevel } from './types'
 
 /**
  * EPUB to chapters of plain paragraphs, with no DOM. It runs anywhere JavaScript
@@ -27,6 +27,7 @@ const BLOCK = new Set(
   'p h1 h2 h3 h4 h5 h6 li blockquote pre dd dt td th tr table ul ol dl div section article body header footer main aside figure figcaption address center hr'.split(' '),
 )
 const SKIP = new Set('script style nav svg head rt rp template noscript iframe object math'.split(' '))
+const headingLevel = (tag: string) => /^h[1-6]$/.test(tag) ? Number(tag[1]) as HeadingLevel : undefined
 
 function resolve(base: string, href: string): string {
   const parts = base.split('/').slice(0, -1)
@@ -191,18 +192,20 @@ export function parseEpub(bytes: Uint8Array, fileName = 'Untitled'): ParsedBook 
     if (!blocks.length) continue
     let title = labels.get(item.href)
     // A leading heading names the chapter; it is not typed again as body text.
-    if (/^h[1-6]$/.test(blocks[0]!.tag)) {
+    const titleLevel = headingLevel(blocks[0]!.tag)
+    if (titleLevel) {
       const heading = blocks.shift()!.text
       title ||= heading
-      if (blocks[0] && /^h[1-6]$/.test(blocks[0].tag) && !title.includes(blocks[0].text)) title += `: ${blocks.shift()!.text}`
     }
-    const paragraphs = blocks.map((b) => b.text)
-    if (!paragraphs.length) continue
+    if (!blocks.length) continue
     // Spine files with no name of their own continue the previous chapter.
     const previous = chapters[chapters.length - 1]
-    if (!title && previous) {
-      for (const paragraph of paragraphs) previous.paragraphs.push(paragraph)
-    } else chapters.push({ title: title || `Section ${chapters.length + 1}`, paragraphs })
+    const chapter = !title && previous ? previous : { title: title || `Section ${chapters.length + 1}`, paragraphs: [] }
+    if (chapter !== previous) {
+      if (titleLevel) chapter.titleLevel = titleLevel
+      chapters.push(chapter)
+    }
+    for (const { tag, text } of blocks) appendParagraph(chapter, text, headingLevel(tag))
   }
   const content = normalizeContent({ chapters })
   if (!content.chapters.length) throw new ImportError('No readable text was found in this EPUB. It may contain only images.')

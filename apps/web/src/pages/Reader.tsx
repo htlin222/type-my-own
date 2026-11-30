@@ -27,12 +27,13 @@ import { announce } from '../lib/live'
 import { useMe } from '../lib/me'
 import { flushSoon, loadContent, localProgress, queueProgress, queueSession, recallShelf } from '../lib/offline'
 import { useSettings, type Widget } from '../lib/settings'
-import { errorSound, keySound, setAmbient } from '../lib/sound'
+import { errorSound, keySound, prepareTypingSounds, setAmbient, warmTypingAudio } from '../lib/sound'
 
 type Pos = { chapter: number; paragraph: number }
 const newSession = () => ({ id: crypto.randomUUID(), startedAt: 0, ms: 0, chars: 0, keystrokes: 0, errors: 0, ngrams: {} as NgramMap })
 const IDLE_MS = 5000
 const fmtTime = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`
+const PARAGRAPH_TAGS = ['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const
 
 function indexCharacters(content: BookContent) {
   let total = 0
@@ -120,6 +121,7 @@ export function Reader({ id }: { id: string }) {
   sess.current ??= newSession()
   const tally = useRef({ chars: 0, keystrokes: 0, errors: 0, ms: 0 })
   const lastKey = useRef(0)
+  const soundedKey = useRef<{ key: string; at: number } | null>(null)
   const watermark = useRef(0)
   const isComposing = useRef(false)
   const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -195,6 +197,24 @@ export function Reader({ id }: { id: string }) {
     }
   }, [flushSession])
 
+  useEffect(() => {
+    if (s.keyVolume <= 0 || (s.keySound === 'off' && !s.errorSound)) return
+    prepareTypingSounds(s.keySound, s.errorSound)
+    const listeners = new AbortController()
+    const unlock = (event?: Event) => {
+      if (event && !event.isTrusted) return
+      if (event instanceof PointerEvent && event.type === 'pointerdown' && event.pointerType !== 'mouse') return
+      warmTypingAudio()
+      if (event) listeners.abort()
+    }
+    const options = { capture: true, signal: listeners.signal }
+    window.addEventListener('pointerdown', unlock, options)
+    window.addEventListener('pointerup', unlock, options)
+    window.addEventListener('keydown', unlock, options)
+    if (navigator.userActivation?.isActive) unlock()
+    return () => listeners.abort()
+  }, [s.keySound, s.keyVolume, s.errorSound])
+
   const goTo = useCallback(
     (p: Pos, save = true) => {
       setPos(p)
@@ -234,7 +254,7 @@ export function Reader({ id }: { id: string }) {
   )
 
   // ── Typing ─────────────────────────────────────────────────────────────────
-  const process = (raw: string) => {
+  const process = (raw: string, alreadySounded = false) => {
     const el = inputRef.current!
     let next = raw.replace(/\n/g, ' ')
     // Forgive the space or Enter people press out of habit after finishing a paragraph.
@@ -246,6 +266,7 @@ export function Reader({ id }: { id: string }) {
     const added = next.slice(k)
     if (added) {
       const now = performance.now()
+      if (!alreadySounded) keySound(s.keySound, s.keyVolume)
       const gap = lastKey.current ? now - lastKey.current : 0
       const active = gap > IDLE_MS ? 0 : gap
       lastKey.current = now
@@ -254,6 +275,7 @@ export function Reader({ id }: { id: string }) {
       x.ms += active
       tally.current.ms += active
 
+      let soundedError = false
       for (let j = 0; j < added.length; j++) {
         const i = k + j
         const ok = charMatches(target[i]!, added[j]!, s.forgiving)
@@ -262,7 +284,10 @@ export function Reader({ id }: { id: string }) {
         if (!ok) {
           x.errors++
           tally.current.errors++
-          if (s.errorSound) errorSound(s.keyVolume)
+          if (s.errorSound && !soundedError) {
+            errorSound(s.keyVolume)
+            soundedError = true
+          }
         } else if (i >= watermark.current) {
           // Each character earns credit once, so retyping a line cannot inflate the numbers.
           watermark.current = i + 1
@@ -286,7 +311,6 @@ export function Reader({ id }: { id: string }) {
           break
         }
       }
-      keySound(s.keySound, s.keyVolume)
       if (s.ambient !== 'off') setAmbient(s.ambient, s.ambientVolume)
       setVisit({ ...tally.current })
 
@@ -313,15 +337,21 @@ export function Reader({ id }: { id: string }) {
 
   const onInput = (e: React.FormEvent<HTMLTextAreaElement>) => {
     const el = e.currentTarget
-    if (isComposing.current || (e.nativeEvent as InputEvent).isComposing) {
+    const input = e.nativeEvent as InputEvent
+    const sounded = soundedKey.current
+    soundedKey.current = null
+    if (isComposing.current || input.isComposing) {
       setComposing(el.value.slice(typed.length))
       return
     }
-    process(el.value)
+    // Hardware keys already played at keydown. Soft keyboards and IMEs play on commit.
+    const alreadySounded = !!sounded && input.inputType === 'insertText' && input.data === sounded.key && Math.abs(input.timeStamp - sounded.at) < 100
+    process(el.value, alreadySounded)
   }
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+    soundedKey.current = null
+    if (isComposing.current || e.nativeEvent.isComposing || e.keyCode === 229) return
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
       e.preventDefault() // the caret always sits at the end of what has been typed
     } else if (e.key === 'Tab') {
@@ -336,6 +366,8 @@ export function Reader({ id }: { id: string }) {
       e.preventDefault()
       if (e.code === 'KeyZ') setZen((z) => !z)
       else setPanel(e.code === 'KeyC' ? 'chapters' : 'notes')
+    } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.key === ' ' && !typed && target[0] !== ' ')) {
+      if (keySound(s.keySound, s.keyVolume)) soundedKey.current = { key: e.key, at: e.nativeEvent.timeStamp }
     }
   }
 
@@ -455,15 +487,17 @@ export function Reader({ id }: { id: string }) {
       const previous = i < pos.paragraph
       const rows = previous ? before : after
       const text = prepareParagraph(chapter.paragraphs[i]!, s.forgiving)
+      const Tag = PARAGRAPH_TAGS[chapter.headings?.[i] ?? 0]
+      const state = previous ? 'done' : 'todo'
       rows.push(
-        <p key={i} className={previous ? 'done' : 'todo'}>
+        <Tag key={i} className={Tag === 'p' ? state : `${state} typing-heading`}>
           <button className="gutter" onClick={() => goTo({ chapter: pos.chapter, paragraph: i })} title={t('Type from here')} aria-label={t('Type from paragraph {number}', { number: formats.number(i + 1) })}>
             {i + 1}
           </button>
           <span data-p={i}>
             <Marked text={text} marks={marksByParagraph.get(i) ?? []} onPick={() => setPanel('notes')} />
           </span>
-        </p>,
+        </Tag>,
       )
     }
     return { before, after, folded: from > 0 }
@@ -482,6 +516,9 @@ export function Reader({ id }: { id: string }) {
     )
   }
   if (!content || !chapter || !book) return <main className="gate quiet">{t('Opening the book')}</main>
+
+  const ChapterTitle = PARAGRAPH_TAGS[chapter.titleLevel ?? 2]
+  const Active = PARAGRAPH_TAGS[chapter.headings?.[pos.paragraph] ?? 0]
 
   const acc = accuracy(visit.keystrokes, visit.errors)
   const speed = wpm(visit.chars, visit.ms)
@@ -565,10 +602,10 @@ export function Reader({ id }: { id: string }) {
         </main>
       ) : (
         <main className="page" ref={pageRef} onMouseUp={onMouseUp} lang={book.language || undefined}>
-          <h2 className="chapter-title">{chapter.title}</h2>
+          <ChapterTitle className="chapter-title">{chapter.title}</ChapterTitle>
           {surrounding.folded && <p className="quiet elided">{t('Earlier paragraphs are folded away.')}</p>}
           {surrounding.before}
-          <p className="active" data-testid="active">
+          <Active className={Active === 'p' ? 'active' : 'active typing-heading'} data-testid="active">
             <span className="gutter here" aria-hidden>{pos.paragraph + 1}</span>
             {runs.map((r, n) => (
               <span key={n} className={r.ok ? 'ok' : 'bad'}>{r.text}</span>
@@ -577,7 +614,7 @@ export function Reader({ id }: { id: string }) {
             <span ref={markRef} className="mark">{'⁠'}</span>
             <span ref={nextRef} className="rest" data-testid="rest">{target[typed.length] ?? ''}</span>
             <span className="rest">{target.slice(typed.length + 1)}</span>
-          </p>
+          </Active>
           {surrounding.after}
           <div
             ref={caretRef}
@@ -624,7 +661,7 @@ export function Reader({ id }: { id: string }) {
       )}
       {lookup && (
         <WordCard
-          key={lookup.word + lookup.sentence}
+          key={JSON.stringify([lookup.word, lookup.sentence, s.locale])}
           {...lookup}
           bookId={id}
           onClose={() => {

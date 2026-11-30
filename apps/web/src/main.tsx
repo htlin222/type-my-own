@@ -1,5 +1,4 @@
 import '@fontsource-variable/literata'
-import '@fontsource-variable/literata/wght-italic.css'
 import '@fontsource-variable/jetbrains-mono'
 import '@fontsource/ibm-plex-sans/400.css'
 import '@fontsource/ibm-plex-sans/500.css'

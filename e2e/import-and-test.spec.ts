@@ -11,7 +11,7 @@ function epub(title: string) {
       'content.opf': strToU8(
         `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${title}</dc:title><dc:creator>E. Tester</dc:creator></metadata><manifest><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>`,
       ),
-      'c1.xhtml': strToU8(xhtml('<h1>Low Tide</h1><p>Gulls &amp; salt.</p><script>document.title = "pwned"</script><p>Second line.</p>')),
+      'c1.xhtml': strToU8(xhtml('<h1>Low Tide</h1><p>Gulls &amp; salt.</p><h3>Rock pools</h3><script>document.title = "pwned"</script><p>Second line.</p>')),
     }),
   )
 }
@@ -27,13 +27,19 @@ test('an EPUB is parsed in a Web Worker, uploaded, and opens ready to type', asy
   await page.getByRole('link', { name: /Start typing|開始打字/ }).click()
   await expect(page.locator('.where-book')).toHaveText(title)
   await expect(page.locator('.where-chapter')).toHaveText('Low Tide')
+  await expect(page.locator('h1.chapter-title')).toHaveText('Low Tide')
+  await expect(page.locator('h3.typing-heading')).toContainText('Rock pools')
   await expect(page.getByTestId('active')).toContainText('Gulls & salt.')
+  await page.keyboard.type('Gulls & salt.')
+  await expect(page.locator('h3.active')).toContainText('Rock pools')
   await expect(page.locator('.page')).not.toContainText('pwned')
   expect(await page.title()).not.toBe('pwned')
   const id = page.url().split('/').pop()!
   const retained = await page.request.get(`/api/books/${id}/original`)
   expect(retained.status()).toBe(200)
   expect(await retained.body()).toEqual(original)
+  const content = await (await page.request.get(`/api/books/${id}/content`)).json()
+  expect(content.chapters[0]).toMatchObject({ titleLevel: 1, headings: { 1: 3 } })
 })
 
 test('a file that is not a book is refused with a reason', async ({ page }) => {

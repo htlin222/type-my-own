@@ -1,4 +1,4 @@
-import type { BookContent, Chapter } from './types'
+import type { BookContent, Chapter, HeadingLevel } from './types'
 
 const CJK = /[⺀-鿿豈-﫿＀-￯　-〿]/
 
@@ -95,6 +95,15 @@ export function looksLikeHeading(block: string): boolean {
   return block.length <= 80 && (HEADING.test(block) || /^[IVXLCDM]{1,7}\.?$/.test(block))
 }
 
+function isHeadingLevel(value: unknown): value is HeadingLevel {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 6
+}
+
+export function appendParagraph(chapter: Chapter, text: string, level?: HeadingLevel) {
+  if (level) (chapter.headings ??= {})[chapter.paragraphs.length] = level
+  chapter.paragraphs.push(text)
+}
+
 function joinLines(lines: string[]): string {
   let out = ''
   for (const line of lines) {
@@ -119,9 +128,22 @@ export function chunkChapter(ch: Chapter, size = 50): Chapter[] {
   if (ch.paragraphs.length <= size * 1.5) return [ch]
   const out: Chapter[] = []
   for (let i = 0; i < ch.paragraphs.length; i += size) {
-    out.push({ title: `Part ${out.length + 1}`, paragraphs: ch.paragraphs.slice(i, i + size) })
+    const part: Chapter = { title: `Part ${out.length + 1}`, paragraphs: ch.paragraphs.slice(i, i + size) }
+    if (ch.headings) {
+      for (let j = 0; j < part.paragraphs.length; j++) {
+        const level = ch.headings[i + j]
+        if (level) (part.headings ??= {})[j] = level
+      }
+    }
+    out.push(part)
   }
   return out
+}
+
+function proseBlocks(text: string, cjk: boolean): string[] {
+  return cjk
+    ? text.split('\n').map(cleanParagraph)
+    : text.split(/\n[ \t]*\n+/).map((b) => cleanParagraph(joinLines(b.split('\n'))))
 }
 
 /**
@@ -131,10 +153,7 @@ export function chunkChapter(ch: Chapter, size = 50): Chapter[] {
  */
 export function parseTxt(raw: string, fallbackTitle = 'Text'): BookContent {
   const text = stripGutenberg(raw.replace(/\r\n?/g, '\n').replace(/^﻿/, ''))
-  const blocks =
-    cjkRatio(text) > 0.3
-      ? text.split('\n').map((l) => cleanParagraph(l))
-      : text.split(/\n[ \t]*\n+/).map((b) => cleanParagraph(joinLines(b.split('\n'))))
+  const blocks = proseBlocks(text, cjkRatio(text) > 0.3)
 
   const chapters: Chapter[] = []
   let current: Chapter = { title: fallbackTitle, paragraphs: [] }
@@ -152,22 +171,60 @@ export function parseTxt(raw: string, fallbackTitle = 'Text'): BookContent {
   return normalizeContent({ chapters })
 }
 
+/** Preserve hash-prefixed Markdown headings and keep the rest as typable text. */
+export function parseMarkdown(raw: string, title: string): BookContent {
+  const text = raw.replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '')
+  const chapter: Chapter = { title, paragraphs: [] }
+  const cjk = cjkRatio(text) > 0.3
+  let pending: string[] = []
+  let fence = ''
+  const flush = () => {
+    for (const paragraph of proseBlocks(pending.join('\n'), cjk)) if (paragraph) chapter.paragraphs.push(paragraph)
+    pending = []
+  }
+  for (const line of text.split('\n')) {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+    if (fence) {
+      if (marker && marker[1]!.startsWith(fence) && !marker[2]!.trim()) fence = ''
+    } else if (marker) {
+      fence = marker[1]!
+    } else {
+      const heading = /^ {0,3}(#{1,6})(?=[ \t]|$)(.*)$/.exec(line)
+      if (heading) {
+        flush()
+        const label = cleanParagraph(heading[2]!.replace(/[ \t]+#+[ \t]*$/, ''))
+        if (label) appendParagraph(chapter, label, heading[1]!.length as HeadingLevel)
+        continue
+      }
+    }
+    pending.push(line)
+  }
+  flush()
+  return normalizeContent({ chapters: chunkChapter(chapter) })
+}
+
 /** Wikipedia plain-text extracts mark sections as "== Title ==". */
 export function parseWikiExtract(extract: string, title: string): BookContent {
   const skip = /^(see also|references|external links|further reading|notes|citations|bibliography|sources|參見|参见|參考文獻|参考文献|外部連結|外部链接|注釋|注释|延伸閱讀)$/i
   const chapters: Chapter[] = []
-  let current: Chapter | null = { title, paragraphs: [] }
+  let current: Chapter | null = { title, titleLevel: 1, paragraphs: [] }
+  let skippedLevel = 0
   for (const line of extract.split('\n')) {
-    const h = line.match(/^(={2,})\s*(.+?)\s*\1$/)
+    const h = line.match(/^(={2,6})\s*([^=].*?)\s*\1$/)
     if (h) {
-      if (h[1]!.length === 2) {
+      const level = h[1]!.length as HeadingLevel
+      const heading = h[2]!
+      if (level === 2) {
         if (current?.paragraphs.length) chapters.push(current)
-        current = skip.test(h[2]!) ? null : { title: h[2]!, paragraphs: [] }
+        current = skip.test(heading) ? null : { title: heading, titleLevel: level, paragraphs: [] }
       }
+      if (skippedLevel && level > skippedLevel) continue
+      skippedLevel = skip.test(heading) ? level : 0
+      if (current && level > 2 && !skippedLevel) appendParagraph(current, heading, level)
       continue
     }
     const p = cleanParagraph(line)
-    if (p && current) current.paragraphs.push(p)
+    if (p && current && !skippedLevel) current.paragraphs.push(p)
   }
   if (current?.paragraphs.length) chapters.push(current)
   return normalizeContent({ chapters })
@@ -205,14 +262,26 @@ export function splitLong(p: string, max = CONTENT_LIMITS.splitAt): string[] {
 export function normalizeContent(content: BookContent): BookContent {
   const chapters: Chapter[] = []
   for (const ch of content.chapters.slice(0, CONTENT_LIMITS.chapters)) {
-    const paragraphs: string[] = []
-    for (const raw of ch.paragraphs) {
-      const text = cleanParagraph(raw)
-      if (!text) continue
-      if (text.length <= CONTENT_LIMITS.splitAt) paragraphs.push(text)
-      else for (const part of splitLong(text)) if (part) paragraphs.push(part)
+    const chapter: Chapter = {
+      title: cleanParagraph(ch.title).slice(0, CONTENT_LIMITS.titleChars) || `Section ${chapters.length + 1}`,
+      paragraphs: [],
     }
-    if (paragraphs.length) chapters.push({ title: cleanParagraph(ch.title).slice(0, CONTENT_LIMITS.titleChars) || `Section ${chapters.length + 1}`, paragraphs })
+    if (ch.titleLevel) chapter.titleLevel = ch.titleLevel
+    for (let i = 0; i < ch.paragraphs.length; i++) {
+      const text = cleanParagraph(ch.paragraphs[i]!)
+      if (!text) continue
+      const level = ch.headings?.[i]
+      if (text.length <= CONTENT_LIMITS.splitAt) appendParagraph(chapter, text, level)
+      else {
+        let first = true
+        for (const part of splitLong(text)) {
+          if (!part) continue
+          appendParagraph(chapter, part, first ? level : undefined)
+          first = false
+        }
+      }
+    }
+    if (chapter.paragraphs.length) chapters.push(chapter)
   }
   return { chapters }
 }
@@ -230,8 +299,15 @@ export function checkContent(value: unknown): string | null {
   for (const ch of c.chapters) {
     if (typeof ch?.title !== 'string' || ch.title.length > CONTENT_LIMITS.titleChars || control.test(ch.title)) return 'A chapter title in that book is malformed.'
     if (!Array.isArray(ch.paragraphs) || !ch.paragraphs.length) return 'A chapter in that book is empty.'
+    if (ch.titleLevel !== undefined && !isHeadingLevel(ch.titleLevel)) return 'A chapter title in that book is malformed.'
     paragraphs += ch.paragraphs.length
     if (paragraphs > CONTENT_LIMITS.paragraphs) return 'That book has more paragraphs than this library accepts.'
+    if (ch.headings !== undefined) {
+      if (!ch.headings || typeof ch.headings !== 'object' || Array.isArray(ch.headings)) return 'A chapter heading in that book is malformed.'
+      for (const [index, level] of Object.entries(ch.headings)) {
+        if (!/^(0|[1-9]\d*)$/.test(index) || Number(index) >= ch.paragraphs.length || !isHeadingLevel(level)) return 'A chapter heading in that book is malformed.'
+      }
+    }
     for (const p of ch.paragraphs) {
       if (typeof p !== 'string' || !p.length || p.length > CONTENT_LIMITS.paragraphChars || control.test(p)) return 'A paragraph in that book is malformed.'
     }

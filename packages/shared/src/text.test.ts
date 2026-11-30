@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { charMatches, charsBefore, cleanParagraph, parseTxt, parseWikiExtract, prepareParagraph } from './text'
+import { charMatches, charsBefore, cleanParagraph, parseMarkdown, parseTxt, parseWikiExtract, prepareParagraph } from './text'
 import { accuracy, levelFor, streak, wpm, xpFor } from './stats'
 
 describe('charMatches', () => {
@@ -61,9 +61,18 @@ describe('parseTxt', () => {
 
 describe('parseWikiExtract', () => {
   it('splits sections and drops reference lists', () => {
-    const book = parseWikiExtract('Lead text.\n\n== History ==\nOld.\n=== Detail ===\nFine.\n== References ==\nRef 1', 'Topic')
+    const book = parseWikiExtract('Lead text.\n\n== History ==\nOld.\n=== Detail ===\nFine.\n=== Notes ===\nSkip this.\n==== More notes ====\nSkip this too.\n=== People ===\nNames.\n== References ==\nRef 1', 'Topic')
     expect(book.chapters.map((c) => c.title)).toEqual(['Topic', 'History'])
-    expect(book.chapters[1]!.paragraphs).toEqual(['Old.', 'Fine.'])
+    expect(book.chapters[1]!.paragraphs).toEqual(['Old.', 'Detail', 'Fine.', 'People', 'Names.'])
+    expect(book.chapters[1]!.headings).toEqual({ 1: 3, 3: 3 })
+  })
+})
+
+describe('parseMarkdown', () => {
+  it('preserves heading levels without treating code or hashtags as headings', () => {
+    const { chapters } = parseMarkdown('# Title\nBody.\n### C# title ###\n```sh\n# comment\n```\n###### Detail\n#hashtag', 'Notes')
+    expect(chapters[0]?.headings).toEqual({ 0: 1, 2: 3, 4: 6 })
+    expect(chapters[0]?.paragraphs).toEqual(['Title', 'Body.', 'C# title', '```sh # comment ```', 'Detail', '#hashtag'])
   })
 })
 
