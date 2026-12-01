@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { ImportError, parseEpub, parseTxt, type ParsedBook } from '@tmo/shared'
+import { ImportError, parseEpub, parseMarkdown, parseTxt, type ParsedBook } from '@tmo/shared'
 
 // Parsing runs here, off the main thread: a large or hostile file can stall or
 // crash this worker, but never the page, and it is thrown away after one file.
@@ -31,7 +31,8 @@ self.onmessage = async (e: MessageEvent<File>) => {
       reply = { ok: true, source: 'epub', book: parseEpub(bytes, file.name) }
     } else {
       const title = file.name.replace(/\.(txt|md|text)$/i, '')
-      const content = parseTxt(decodeText(bytes), title)
+      const read = /\.md$/i.test(file.name) ? parseMarkdown : parseTxt
+      const content = read(decodeText(bytes), title)
       if (!content.chapters.length) throw new ImportError('This file has no text in it.')
       reply = { ok: true, source: 'txt', book: { title, author: '', language: '', content } }
     }

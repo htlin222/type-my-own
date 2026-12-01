@@ -1,7 +1,7 @@
 import { unzipSync } from 'fflate'
 import { Parser } from 'htmlparser2'
-import { cleanParagraph, normalizeContent } from './text'
-import type { BookContent, Chapter } from './types'
+import { appendParagraph, cleanParagraph, normalizeContent } from './text'
+import type { BookContent, Chapter, HeadingLevel } from './types'
 
 /**
  * EPUB to chapters of plain paragraphs, with no DOM. It runs anywhere JavaScript
@@ -22,10 +22,12 @@ export interface ParsedBook {
 export class ImportError extends Error {}
 
 const TEXT_FILE = /\.(x?html?|xml|opf|ncx)$/i
+const METADATA_TEXT = new Set(['title', 'creator', 'language', 'text', 'a'])
 const BLOCK = new Set(
   'p h1 h2 h3 h4 h5 h6 li blockquote pre dd dt td th tr table ul ol dl div section article body header footer main aside figure figcaption address center hr'.split(' '),
 )
 const SKIP = new Set('script style nav svg head rt rp template noscript iframe object math'.split(' '))
+const headingLevel = (tag: string) => /^h[1-6]$/.test(tag) ? Number(tag[1]) as HeadingLevel : undefined
 
 function resolve(base: string, href: string): string {
   const parts = base.split('/').slice(0, -1)
@@ -42,22 +44,25 @@ function resolve(base: string, href: string): string {
 
 type El = { name: string; attrs: Record<string, string>; text: string }
 
-/** Every element of a small XML file in document order, with its text content. */
+/** Elements in document order, with text captured only for metadata and labels. */
 function elements(xml: string, xmlMode = true): El[] {
   const all: El[] = []
-  const open: El[] = []
+  const open: boolean[] = []
+  const capture: El[] = []
   const parser = new Parser(
     {
       onopentag(name, attrs) {
         const el = { name: name.replace(/^.*:/, '').toLowerCase(), attrs, text: '' }
         all.push(el)
-        open.push(el)
+        const wantText = METADATA_TEXT.has(el.name)
+        open.push(wantText)
+        if (wantText) capture.push(el)
       },
       ontext(text) {
-        for (const el of open) el.text += text
+        for (const el of capture) el.text += text
       },
       onclosetag() {
-        open.pop()
+        if (open.pop()) capture.pop()
       },
     },
     { xmlMode, decodeEntities: true },
@@ -74,6 +79,7 @@ export function blocksOf(html: string): { tag: string; text: string }[] {
   let depth = 0
   let skipFrom = 0
   const flush = () => {
+    if (!buf) return
     const text = cleanParagraph(buf)
     if (text) out.push({ tag: stack[stack.length - 1] ?? 'p', text })
     buf = ''
@@ -136,7 +142,7 @@ function unzip(bytes: Uint8Array): Record<string, Uint8Array> {
 export function parseEpub(bytes: Uint8Array, fileName = 'Untitled'): ParsedBook {
   const files = unzip(bytes)
   const dec = new TextDecoder()
-  const read = (path: string) => (files[path] ? dec.decode(files[path]) : null)
+  const read = (path: string) => (Object.hasOwn(files, path) ? dec.decode(files[path]) : null)
 
   const encryption = read('META-INF/encryption.xml')
   if (encryption && elements(encryption).some((e) => e.name === 'cipherreference' && TEXT_FILE.test(e.attrs.URI ?? '')))
@@ -158,10 +164,13 @@ export function parseEpub(bytes: Uint8Array, fileName = 'Untitled'): ParsedBook 
   const labels = new Map<string, string>()
   const label = (file: string, href: string | undefined, text: string) => {
     const key = href && resolve(file, href)
-    if (key && cleanParagraph(text) && !labels.has(key)) labels.set(key, cleanParagraph(text))
+    if (!key || labels.has(key)) return
+    const cleaned = cleanParagraph(text)
+    if (cleaned) labels.set(key, cleaned)
   }
-  const nav = [...manifest.values()].find((m) => m.props.split(' ').includes('nav'))
-  const ncx = [...manifest.values()].find((m) => m.type === 'application/x-dtbncx+xml')
+  const items = [...manifest.values()]
+  const nav = items.find((m) => m.props.split(' ').includes('nav'))
+  const ncx = items.find((m) => m.type === 'application/x-dtbncx+xml')
   const navText = nav && read(nav.href)
   const ncxText = ncx && read(ncx.href)
   if (nav && navText) {
@@ -183,16 +192,20 @@ export function parseEpub(bytes: Uint8Array, fileName = 'Untitled'): ParsedBook 
     if (!blocks.length) continue
     let title = labels.get(item.href)
     // A leading heading names the chapter; it is not typed again as body text.
-    if (/^h[1-6]$/.test(blocks[0]!.tag)) {
+    const titleLevel = headingLevel(blocks[0]!.tag)
+    if (titleLevel) {
       const heading = blocks.shift()!.text
       title ||= heading
-      if (blocks[0] && /^h[1-6]$/.test(blocks[0].tag) && !title.includes(blocks[0].text)) title += `: ${blocks.shift()!.text}`
     }
-    const paragraphs = blocks.map((b) => b.text)
-    if (!paragraphs.length) continue
+    if (!blocks.length) continue
     // Spine files with no name of their own continue the previous chapter.
-    if (!title && chapters.length) chapters[chapters.length - 1]!.paragraphs.push(...paragraphs)
-    else chapters.push({ title: title || `Section ${chapters.length + 1}`, paragraphs })
+    const previous = chapters[chapters.length - 1]
+    const chapter = !title && previous ? previous : { title: title || `Section ${chapters.length + 1}`, paragraphs: [] }
+    if (chapter !== previous) {
+      if (titleLevel) chapter.titleLevel = titleLevel
+      chapters.push(chapter)
+    }
+    for (const { tag, text } of blocks) appendParagraph(chapter, text, headingLevel(tag))
   }
   const content = normalizeContent({ chapters })
   if (!content.chapters.length) throw new ImportError('No readable text was found in this EPUB. It may contain only images.')

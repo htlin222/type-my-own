@@ -1,3 +1,5 @@
+export const SESSION_BATCH_SIZE = 100
+
 /** Standard words per minute: five characters count as one word. */
 export function wpm(chars: number, ms: number): number {
   if (ms < 1000 || chars <= 0) return 0

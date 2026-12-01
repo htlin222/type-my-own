@@ -39,10 +39,10 @@ export function Appearance({ compact = false }: { compact?: boolean }) {
       {!compact && <h2>{t('Appearance')}</h2>}
       <fieldset className="themes">
         <legend>{t('Theme')}</legend>
-        {[...THEMES, { id: 'custom', name: t('Custom'), c: s.customTheme }].map((th) => (
+        {[...THEMES, { id: 'custom', name: 'Custom', c: s.customTheme }].map((th) => (
           <label key={th.id} className={s.theme === th.id ? 'on' : ''} style={{ background: th.c[0], color: th.c[1] }}>
             <input type="radio" name="theme" checked={s.theme === th.id} onChange={() => s.set({ theme: th.id })} />
-            <span>{th.name}</span>
+            <span>{t(th.name)}</span>
             <i style={{ background: th.c[3] }} />
             <i style={{ background: th.c[4] }} />
           </label>
@@ -71,7 +71,7 @@ export function Appearance({ compact = false }: { compact?: boolean }) {
         <select value={s.font} onChange={(e) => s.set({ font: e.target.value })}>
           {FONTS.map((f) => (
             <option key={f.id} value={f.id}>
-              {f.name}
+              {t(f.name)}
             </option>
           ))}
         </select>

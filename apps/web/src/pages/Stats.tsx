@@ -2,15 +2,14 @@ import { accuracy, levelFor, localDay, pickDrillSentences, streak, weakGrams, wp
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation } from 'wouter'
 import { api } from '../lib/api'
-import { useT } from '../lib/i18n'
+import { useFormats, useT } from '../lib/i18n'
 import { useMe } from '../lib/me'
 import { loadContent } from '../lib/offline'
 import { useSettings } from '../lib/settings'
 
-const hours = (ms: number) => (ms >= 3600000 ? `${(ms / 3600000).toFixed(1)} h` : ms >= 60000 ? `${Math.round(ms / 60000)} min` : `${Math.round(ms / 1000)} s`)
-
 function Heatmap({ daily }: { daily: Stats['daily'] }) {
   const t = useT()
+  const formats = useFormats()
   const byDay = new Map(daily.map((d) => [d.day, d.chars]))
   const max = Math.max(1, ...daily.map((d) => d.chars))
   const start = new Date()
@@ -26,7 +25,7 @@ function Heatmap({ daily }: { daily: Stats['daily'] }) {
     const level = chars ? Math.min(4, 1 + Math.floor((chars / max) * 3.999)) : 0
     cells.push(
       <rect key={day} x={Math.floor(i / 7) * 13} y={(i % 7) * 13} width="10" height="10" rx="2" className={`heat l${level}`}>
-        <title>{`${day}: ${chars.toLocaleString()} ${t('characters')}`}</title>
+        <title>{`${formats.day(day)}: ${formats.number(chars)} ${t('characters')}`}</title>
       </rect>,
     )
   }
@@ -39,6 +38,7 @@ function Heatmap({ daily }: { daily: Stats['daily'] }) {
 
 function Trend({ points, unit }: { points: { day: string; speed: number; acc: number }[]; unit: string }) {
   const t = useT()
+  const formats = useFormats()
   if (points.length < 2) return <p className="quiet">{t('Type on two different days to see a trend.')}</p>
   const W = 680
   const H = 180
@@ -54,16 +54,16 @@ function Trend({ points, unit }: { points: { day: string; speed: number; acc: nu
         <path d={line} className="line" />
         {points.map((p, i) => (
           <circle key={p.day} cx={x(i)} cy={y(p.speed)} r="3.5">
-            <title>{`${p.day}: ${Math.round(p.speed)} ${unit}, ${(p.acc * 100).toFixed(1)}%`}</title>
+            <title>{`${formats.day(p.day)}: ${formats.number(Math.round(p.speed))} ${unit}, ${formats.percent(p.acc)}`}</title>
           </circle>
         ))}
       </svg>
       <figcaption>
-        <span>{points[0]!.day}</span>
+        <span>{formats.day(points[0]!.day)}</span>
         <span>
-          {Math.round(min)} to {Math.round(max)} {unit}
+          {t('{min} to {max} {unit}', { min: formats.number(Math.round(min)), max: formats.number(Math.round(max)), unit })}
         </span>
-        <span>{points[points.length - 1]!.day}</span>
+        <span>{formats.day(points[points.length - 1]!.day)}</span>
       </figcaption>
     </figure>
   )
@@ -71,6 +71,7 @@ function Trend({ points, unit }: { points: { day: string; speed: number; acc: nu
 
 export function StatsPage() {
   const t = useT()
+  const formats = useFormats()
   const me = useMe((m) => m.me)
   const unit = useSettings((s) => s.unit)
   const [stats, setStats] = useState<Stats | null>(null)
@@ -82,7 +83,7 @@ export function StatsPage() {
   // Builds a drill from the book being typed: its own sentences, picked for the weakest letter combinations.
   const startDrill = async () => {
     if (!stats) return
-    setDrillNote(t('Choosing sentences'))
+    setDrillNote('Choosing sentences')
     try {
       const shelf = await api<BookMeta[]>('/books')
       const grams = weakGrams(stats.ngrams)
@@ -96,7 +97,7 @@ export function StatsPage() {
           return navigate('/read/drill')
         }
       }
-      setDrillNote(t('Your recent books have too few English sentences with these combinations. Type a little more and try again.'))
+      setDrillNote('Your recent books have too few English sentences with these combinations. Type a little more and try again.')
     } catch (e) {
       setDrillNote((e as Error).message)
     }
@@ -113,7 +114,7 @@ export function StatsPage() {
     return { missed, slow }
   }, [stats, size])
 
-  if (error) return <p className="notice">{error}</p>
+  if (error) return <p className="notice">{t(error)}</p>
   if (!stats) return <p className="quiet">{t('Adding things up')}</p>
   const { totals } = stats
   const lv = levelFor(me?.xp ?? 0)
@@ -135,39 +136,39 @@ export function StatsPage() {
         <div>
           <dt>{t('Average speed')}</dt>
           <dd>
-            {Math.round(wpm(totals.chars, totals.ms) * k)} <small>{unit}</small>
+            {formats.number(Math.round(wpm(totals.chars, totals.ms) * k))} <small>{unit}</small>
           </dd>
         </div>
         <div>
           <dt>{t('Best session')}</dt>
           <dd>
-            {Math.round(totals.bestWpm * k)} <small>{unit}</small>
+            {formats.number(Math.round(totals.bestWpm * k))} <small>{unit}</small>
           </dd>
         </div>
         <div>
           <dt>{t('Accuracy')}</dt>
-          <dd>{(accuracy(totals.keystrokes, totals.errors) * 100).toFixed(1)}%</dd>
+          <dd>{formats.percent(accuracy(totals.keystrokes, totals.errors))}</dd>
         </div>
         <div>
           <dt>{t('Typing time')}</dt>
-          <dd>{hours(totals.ms)}</dd>
+          <dd>{formats.duration(totals.ms)}</dd>
         </div>
         <div>
           <dt>{t('Characters')}</dt>
-          <dd>{totals.chars.toLocaleString()}</dd>
+          <dd>{formats.number(totals.chars)}</dd>
         </div>
         <div>
           <dt>{t('Day streak')}</dt>
-          <dd>{streak(stats.daily.map((d) => d.day))}</dd>
+          <dd>{formats.number(streak(stats.daily.map((d) => d.day)))}</dd>
         </div>
         {stats.words?.total > 0 && (
           <div>
             <dt>{t('Words saved')}</dt>
             <dd>
-              {stats.words.total}{' '}
+              {formats.number(stats.words.total)}{' '}
               <small>
                 <Link href="/words">
-                  {stats.words.due} {t('due')}
+                  {t('{count} due', { count: formats.number(stats.words.due) })}
                 </Link>
               </small>
             </dd>
@@ -177,7 +178,7 @@ export function StatsPage() {
           <div>
             <dt>{t('Word tests')}</dt>
             <dd>
-              {Math.round((stats.cloze.correct / stats.cloze.total) * 100)}% <small>{stats.cloze.tests} {t('taken')}</small>
+              {formats.percent(stats.cloze.correct / stats.cloze.total)} <small>{t('{count} taken', { count: formats.number(stats.cloze.tests) })}</small>
             </dd>
           </div>
         )}
@@ -185,11 +186,11 @@ export function StatsPage() {
 
       <section>
         <h2>
-          {t('Level')} {lv.level}
+          {t('Level {number}', { number: formats.number(lv.level) })}
         </h2>
         <div className="rule" style={{ '--pct': `${(((me?.xp ?? 0) - lv.floor) / (lv.next - lv.floor)) * 100}%` } as React.CSSProperties} />
         <p className="quiet">
-          {(me?.xp ?? 0).toLocaleString()} XP. {(lv.next - (me?.xp ?? 0)).toLocaleString()} {t('to the next level')}.
+          {t('{xp} XP. {remaining} to the next level.', { xp: formats.number(me?.xp ?? 0), remaining: formats.number(lv.next - (me?.xp ?? 0)) })}
         </p>
       </section>
 
@@ -218,7 +219,7 @@ export function StatsPage() {
             <button className="btn primary" onClick={startDrill}>
               {t('Drill these in sentences from my book')}
             </button>
-            {drillNote && <span className="quiet" role="status">{drillNote}</span>}
+            {drillNote && <span className="quiet" role="status">{t(drillNote)}</span>}
           </div>
         )}
         {!grams.slow.length ? (
@@ -268,7 +269,7 @@ export function StatsPage() {
               <tr key={b.bookId}>
                 <th>{b.title}</th>
                 <td className="bar" style={{ '--pct': `${(b.ms / maxBook) * 100}%` } as React.CSSProperties}>
-                  {hours(b.ms)} <small>{Math.round(wpm(b.chars, b.ms) * k)} {unit}</small>
+                  {formats.duration(b.ms)} <small>{formats.number(Math.round(wpm(b.chars, b.ms) * k))} {unit}</small>
                 </td>
               </tr>
             ))}

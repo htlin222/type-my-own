@@ -1,11 +1,12 @@
 import { levelFor, type Person } from '@tmo/shared'
 import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
-import { useT } from '../lib/i18n'
+import { useFormats, useT } from '../lib/i18n'
 import { useRoster } from '../lib/live'
 
 export function People() {
   const t = useT()
+  const formats = useFormats()
   const [people, setPeople] = useState<Person[] | null>(null)
   const [period, setPeriod] = useState<'all' | 'week'>('all')
   const [only, setOnly] = useState(false)
@@ -41,14 +42,14 @@ export function People() {
           {t('Only people I follow')}
         </label>
       </div>
-      {error && <p className="notice">{error}</p>}
+      {error && <p className="notice">{t(error)}</p>}
       {people && rows.length <= 1 && <p className="quiet">{t('You are the only one here so far. Add someone to the Cloudflare Access guest list and they will appear after their first visit.')}</p>}
       <ol className="people">
         {rows.map((p, i) => {
           const seat = roster.find((r) => r.id === p.id)
           return (
             <li key={p.id} className={p.me ? 'me' : ''}>
-              <span className="rank">{i + 1}</span>
+              <span className="rank">{formats.number(i + 1)}</span>
               <div>
                 <strong>
                   {p.name}
@@ -57,20 +58,20 @@ export function People() {
                 <span className="quiet">
                   {seat?.book ? (
                     <>
-                      <i className="live" /> {t('Typing now')}: {seat.book}
-                      {seat.wpm > 0 && `, ${seat.wpm} wpm`}
+                      <i className="live" /> {t('Typing now: {title}', { title: seat.book })}
+                      {seat.wpm > 0 && `, ${formats.number(seat.wpm)} wpm`}
                     </>
                   ) : p.currentTitle ? (
-                    `${t('Last typed')}: ${p.currentTitle}`
+                    t('Last typed: {title}', { title: p.currentTitle })
                   ) : (
                     t('Has not started a book')
                   )}
                 </span>
               </div>
               <span className="xp">
-                {score(p).toLocaleString()} XP
+                {formats.number(score(p))} XP
                 <small>
-                  {t('level')} {levelFor(p.xp).level}
+                  {t('level {number}', { number: formats.number(levelFor(p.xp).level) })}
                 </small>
               </span>
               {!p.me && (
