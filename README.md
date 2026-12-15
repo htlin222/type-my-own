@@ -49,6 +49,56 @@ Set `PW_CHANNEL=chrome` to run the browser tests with an installed copy of Chrom
 
 Books start private. The Settings page can export account data as JSON or delete the account and its books. Original files can be downloaded individually from the shelf when retained.
 
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Browser["Browser (React + Vite PWA)"]
+    UI["Pages: Shelf, Reader, Words, Stats, People"]
+    W["Web Worker<br/>EPUB / text parsing"]
+    SW["Service worker<br/>offline cache"]
+    Q["Local store<br/>progress queue"]
+  end
+
+  subgraph CF["Cloudflare"]
+    ACCESS["Cloudflare Access<br/>invite-only login, signs JWT"]
+    PAGES["Cloudflare Pages<br/>static assets"]
+    FN["Pages Function<br/>/api/* proxy"]
+    subgraph Worker["Workers: type-my-own-api (Hono)"]
+      API["REST API<br/>verifies Access JWT"]
+    end
+    D1[("D1<br/>users, books, progress,<br/>notes, words, stats")]
+    R2[("R2<br/>book text +<br/>original files")]
+    AI["Workers AI<br/>Llama 3.1 8B"]
+    DO["Durable Object<br/>Presence (WebSockets)"]
+  end
+
+  EXT["Gutenberg · Wikipedia<br/>public dictionaries"]
+
+  UI --> W
+  UI <--> Q
+  SW -.-> UI
+  Browser -- HTTPS --> ACCESS
+  ACCESS --> PAGES
+  ACCESS --> FN
+  FN -- service binding --> API
+  API --> D1
+  API --> R2
+  API --> AI
+  API -- WebSocket /api/live --> DO
+  API --> EXT
+```
+
+| Cloudflare service | Binding | Used for |
+| --- | --- | --- |
+| Access | — | Invite-only sign-in in front of the whole hostname. The Worker checks the `Cf-Access-Jwt-Assertion` token. |
+| Pages + Pages Functions | `API` service binding | Serves the PWA and forwards `/api/*` to the Worker, so the app uses a single origin. |
+| Workers | — | Hono API in [`apps/api/src/index.ts`](apps/api/src/index.ts). |
+| D1 | `DB` | Relational data: accounts, book metadata, progress, highlights, vocabulary, typing stats. |
+| R2 | `BUCKET` | `books/{id}/content.json` (extracted text) and `books/{id}/original` (optional upload copy). |
+| Workers AI | `AI` | Book summaries, word definitions, and cloze exercises, capped per day. Production only. |
+| Durable Objects | `PRESENCE` | One hibernating room that broadcasts who is online and what they are typing. |
+
 ## Repository layout
 
 | Path | Purpose |
